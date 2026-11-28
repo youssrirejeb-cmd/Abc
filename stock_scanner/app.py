@@ -4,6 +4,7 @@ Lancer :  streamlit run app.py
 """
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -133,12 +134,60 @@ with st.sidebar:
 df = load_scores(run_id)
 
 
-def open_company(t: str):
+def open_company(t: str, liste: list[str] | None = None):
     st.session_state["ticker"] = t
+    st.session_state["fiche_select"] = t
     st.session_state["_goto"] = "Fiche entreprise"
+    if liste:
+        st.session_state["nav_list"] = list(liste)  # pour naviguer ◀ ▶ entre les sociétés de la liste
+
+
+PROFILE_SHORT = {"A": "Leader délaissé", "B": "Potentiel sous-estimé", "C": "En transformation",
+                 "D": "Future dominante", "E": "Rebond possible", "F": "Retournement"}
+
+
+def profiles_text(codes) -> str:
+    codes = [c for c in str(codes or "").split(",") if c in PROFILE_SHORT]
+    return " · ".join(PROFILE_SHORT[c] for c in codes) if codes else "—"
+
+
+def profiles_legend():
+    with st.expander("ℹ️ Comment lire les profils ?"):
+        st.markdown(
+            "Un profil décrit **pourquoi** une société ressort, ce n'est pas une note. **Plus de lettres ne veut pas "
+            "dire mieux** : une société peut cocher plusieurs cases à la fois (par exemple un leader qui a beaucoup "
+            "baissé et dont le potentiel est sous-estimé). Pour comparer, regarde le **score**.\n\n"
+            "- **A · Leader délaissé** : entreprise dominante et rentable, en forte baisse sans que l'activité se dégrade\n"
+            "- **B · Potentiel sous-estimé** : le cas « Nvidia 2015 » : rentable, sur un thème porteur, et le cours "
+            "suppose une croissance plus faible que ce que l'entreprise réalise\n"
+            "- **C · En transformation** : la croissance accélère et les marges montent\n"
+            "- **D · Future dominante** : forte croissance durable avec de très bonnes marges\n"
+            "- **E · Rebond possible** : chute de plus de 50 % mais entreprise solide et pas trop chère\n"
+            "- **F · Retournement** : le chiffre d'affaires repart après des années de baisse, R&D maintenue, "
+            "trésorerie suffisante")
+
+
+def clickable_table(table: pd.DataFrame, tickers: list[str], key: str, **kw):
+    """Tableau où un clic sur une ligne ouvre directement la fiche de la société."""
+    ev = st.dataframe(table, hide_index=True, use_container_width=True, on_select="rerun",
+                      selection_mode="single-row", key=key, **kw)
+    rows = ev.selection.rows if ev is not None and hasattr(ev, "selection") else []
+    if rows:
+        t = tickers[rows[0]]
+        st.session_state.pop(key, None)  # évite de rouvrir la fiche en revenant sur la page
+        open_company(t, tickers)
+        st.rerun()
 
 
 # =================================================================== PAGES
+@st.cache_data(show_spinner=False, ttl=3600)
+def satellites_cached(run_id, rules_json, exclude, conv):
+    """Sélection du jour, recalculée seulement si l'analyse, les règles ou tes convictions changent."""
+    from scanner import strategy as S
+    from scanner.pipeline import make_context
+    return S.todays_selection(make_context(C), json.loads(rules_json), exclude, run_id)
+
+
 def page_dashboard():
     st.header("Tableau de bord")
     if df.empty:
@@ -161,34 +210,38 @@ def page_dashboard():
                + (", hors Nasdaq-100 (déjà dans ton ETF)" if stc.get("exclude_nasdaq100_today", True) else "")
                + ". Ta note de conviction (watchlist) est prise en compte dans le classement.")
     try:
-        from scanner import strategy as S
-        from scanner.pipeline import make_context
         rules = {"min_market_cap": stc["min_market_cap"], "trend": stc["trend"],
                  "max_per_sector": stc["max_per_sector"], "top_n": stc["top_n"],
                  "rank": stc.get("rank", "score"), "filter": stc.get("filter", "aucun")}
-        sel = S.todays_selection(make_context(C), rules, stc.get("exclude_nasdaq100_today", True), run_id)
+        conv = tuple(sorted((r["ticker"], r["conviction"]) for r in store.query("SELECT ticker, conviction FROM watchlist")))
+        with st.spinner("Calcul de la sélection…"):
+            sel = satellites_cached(run_id, json.dumps(rules, sort_keys=True), stc.get("exclude_nasdaq100_today", True), conv)
         if not sel.empty:
             amt = st.number_input("Montant à investir", 500, 1_000_000, int(stc["amount"]), step=500, key="sat_amt")
-            sel = sel.assign(montant=round(amt / len(sel), 2), market_cap=sel["market_cap"].map(fmt_cap),
-                             drawdown=sel["drawdown"].map(fmt_pct))
-            st.dataframe(sel[["ticker", "name", "sector", "score", "profiles", "market_cap", "drawdown", "risk_level",
-                              "montant"]], hide_index=True, use_container_width=True)
+            table = pd.DataFrame({
+                "Ticker": sel["ticker"], "Société": sel["name"], "Secteur": sel["sector"],
+                "Score": sel["score"].round(0), "Pourquoi elle ressort": sel["profiles"].map(profiles_text),
+                "Capitalisation": sel["market_cap"].map(fmt_cap), "Baisse depuis le sommet": sel["drawdown"].map(fmt_pct),
+                "Risque": sel["risk_level"], "Montant": round(amt / len(sel), 2)})
+            st.caption("👉 **Clique sur une ligne** pour ouvrir la fiche de la société.")
+            clickable_table(table, sel["ticker"].tolist(), "sat_table",
+                            column_config={"Score": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.0f")})
+            profiles_legend()
     except Exception as exc:  # noqa: BLE001
         st.caption(f"Sélection indisponible : {exc}")
 
     st.subheader("Meilleures opportunités")
     top = opp.sort_values("global_score", ascending=False).head(15)
-    show = top[["ticker", "name", "sector", "market_cap", "global_score", "personal_score", "profiles", "risk_level",
-                "drawdown", "potential_label"]].copy()
-    show["market_cap"] = show["market_cap"].map(fmt_cap)
-    show["drawdown"] = show["drawdown"].map(fmt_pct)
-    st.dataframe(show, hide_index=True, use_container_width=True,
-                 column_config={"global_score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100, format="%.0f"),
-                                "personal_score": st.column_config.NumberColumn("Score perso.", format="%.0f")})
-    pick = st.selectbox("Ouvrir la fiche", [""] + top["ticker"].tolist(), key="dash_pick")
-    if pick:
-        open_company(pick)
-        st.rerun()
+    show = pd.DataFrame({
+        "Ticker": top["ticker"], "Société": top["name"], "Secteur": top["sector"],
+        "Score": top["global_score"], "Score perso.": top["personal_score"],
+        "Pourquoi elle ressort": top["profiles"].map(profiles_text), "Capitalisation": top["market_cap"].map(fmt_cap),
+        "Baisse depuis le sommet": top["drawdown"].map(fmt_pct), "Risque": top["risk_level"],
+        "Potentiel estimé": top["potential_label"]})
+    st.caption("👉 Clique sur une ligne pour ouvrir la fiche.")
+    clickable_table(show, top["ticker"].tolist(), "top_table",
+                    column_config={"Score": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.0f"),
+                                   "Score perso.": st.column_config.NumberColumn(format="%.0f")})
 
     c1, c2 = st.columns(2)
     base = opp if len(opp) else df
@@ -258,18 +311,14 @@ def page_opportunities():
         "Potentiel": d["potential"], "Risque": d["risk_level"], "Profils": d["profiles"],
         "Potentiel estimé": d["potential_label"],
     })
-    ev = st.dataframe(show, hide_index=True, use_container_width=True, height=600, on_select="rerun",
-                      selection_mode="single-row",
-                      column_config={"Score": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.0f"),
-                                     "Baisse depuis sommet": st.column_config.NumberColumn(format="%.0f %%"),
-                                     "Croissance CA 1 an": st.column_config.NumberColumn(format="%.1f %%")})
+    show["Profils"] = show["Profils"].map(profiles_text)
+    st.caption("👉 Clique sur une ligne pour ouvrir la fiche.")
     st.download_button("Exporter en CSV", show.to_csv(index=False).encode("utf-8"), "opportunites.csv", "text/csv")
-    rows = ev.selection.rows if ev and hasattr(ev, "selection") else []
-    if rows:
-        t = show.iloc[rows[0]]["Ticker"]
-        if st.button(f"Ouvrir la fiche de {t}", type="primary"):
-            open_company(t)
-            st.rerun()
+    clickable_table(show, show["Ticker"].tolist(), "opp_table", height=600,
+                    column_config={"Score": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.0f"),
+                                   "Baisse depuis sommet": st.column_config.NumberColumn(format="%.0f %%"),
+                                   "Croissance CA 1 an": st.column_config.NumberColumn(format="%.1f %%")})
+    profiles_legend()
 
 
 def _scen_table(scen):
@@ -287,7 +336,26 @@ def page_company():
     st.header("Fiche entreprise")
     tickers = sorted(df["ticker"].tolist()) if not df.empty else []
     default = st.session_state.get("ticker")
-    t = st.selectbox("Société", tickers, index=tickers.index(default) if default in tickers else 0) if tickers else None
+    nav = [x for x in st.session_state.get("nav_list", []) if x in tickers]
+    if default in nav:
+        i = nav.index(default)
+        c = st.columns([1, 1, 4, 1])
+        if c[0].button("← Retour à la liste"):
+            st.session_state["_goto"] = "Tableau de bord"
+            st.rerun()
+        if c[1].button("◀ Précédente", disabled=i == 0):
+            st.session_state["ticker"] = st.session_state["fiche_select"] = nav[i - 1]
+            st.rerun()
+        c[2].markdown(f"<div style='text-align:center;padding-top:6px'>Société <b>{i + 1}</b> sur <b>{len(nav)}</b> de ta liste</div>",
+                      unsafe_allow_html=True)
+        if c[3].button("Suivante ▶", disabled=i == len(nav) - 1):
+            st.session_state["ticker"] = st.session_state["fiche_select"] = nav[i + 1]
+            st.rerun()
+    names = df.set_index("ticker")["name"].to_dict() if not df.empty else {}
+    if st.session_state.get("fiche_select") not in tickers:
+        st.session_state.pop("fiche_select", None)
+    t = st.selectbox("Ou cherche une société (ticker ou nom)", tickers, key="fiche_select",
+                     format_func=lambda x: f"{x} — {names.get(x) or ''}") if tickers else None
     if not t:
         st.info("Aucune analyse disponible.")
         return
@@ -314,6 +382,8 @@ def page_company():
     if det.get("profiles"):
         for p in det["profiles"]:
             st.success(f"**{PROFILE_LABELS.get(p['code'], p['code'])}** — {p['why']}")
+        st.caption("Les profils expliquent pourquoi la société ressort ; plus de profils ne veut pas dire meilleure. "
+                   "Pour comparer, regarde le score.")
     else:
         st.caption("Aucun profil détecté.")
 
