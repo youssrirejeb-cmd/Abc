@@ -296,3 +296,15 @@ def test_recent_price_gap_is_not_delisting():
     r, status = holding_return(px, np.datetime64((end - pd.Timedelta(days=150)).date().isoformat()),
                                np.datetime64(_d.today().isoformat()))
     assert status == "last_price" and r == pytest.approx(-0.6)
+
+
+def test_strategy_select_rules():
+    from scanner.strategy import select
+    rows = [{"ticker": f"T{i}", "score": 90 - i, "market_cap": 2e10, "sector": "Technology" if i < 5 else f"S{i}",
+             "structural": i == 6, "sma200_ratio": 0.7 if i == 7 else 1.1, "ret_6m": -0.3 if i == 7 else 0.1,
+             "mom_12_1": 0.1, "profiles": ""} for i in range(12)]
+    rows.append({"ticker": "SMALL", "score": 99, "market_cap": 1e9, "sector": "X", "structural": False,
+                 "sma200_ratio": 1.2, "ret_6m": 0.2, "mom_12_1": 0.2, "profiles": ""})
+    picks = select(rows, {"min_market_cap": 1e10, "trend": "no_freefall", "max_per_sector": 2, "top_n": 5})
+    assert picks[:2] == ["T0", "T1"] and "T2" not in picks       # max 2 par secteur
+    assert "T6" not in picks and "T7" not in picks and "SMALL" not in picks  # déclin structurel, chute libre, trop petite

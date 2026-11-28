@@ -258,6 +258,23 @@ backtest:
     S&P 500: SPY
     MSCI World: "^990100-USD-STRD"
 
+# ---------------------------------------------------------------------
+# Stratégie « satellites » (sociétés très connues, achat annuel, conservation)
+# Les règles tendance / max par secteur sont choisies automatiquement par
+# `python run_scan.py strategy` (réglage sur 2012-2018, vérification ensuite).
+# ---------------------------------------------------------------------
+strategy:
+  amount: 5000               # montant investi chaque année
+  currency: EUR
+  top_n: 10
+  min_market_cap: 10000000000   # « très connue » : >= 10 Md$ à la date d'achat
+  # Validation (nov. 2026) : aucun filtre de tendance ni plafond par secteur n'a amélioré le résultat
+  # sur 2019-2026 ; la règle de vente n'a rien changé. Version simple retenue par défaut.
+  trend: none                # none | no_freefall | sma200 | mom
+  max_per_sector: 0          # 0 = pas de plafond par secteur
+  sell_on_structural_decline: false
+  exclude_nasdaq100_today: true # satellites : pas de doublon avec ton ETF Nasdaq (sélection du jour uniquement)
+
 # Études historiques : gagnants avant leur forte hausse / échecs
 historical_study:
   winners:

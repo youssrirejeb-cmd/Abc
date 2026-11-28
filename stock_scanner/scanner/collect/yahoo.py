@@ -125,7 +125,7 @@ def update_info(store: Storage, tickers: list[str], refresh_days: float = 7, thr
                 }
                 if info.get("marketCap"):
                     rec["est_market_cap"] = info["marketCap"]
-                if t not in cdf.index or not cdf.at[t, "name"]:
+                if t not in cdf.index or pd.isna(cdf.at[t, "name"]) or not cdf.at[t, "name"]:
                     rec["name"] = info.get("longName") or info.get("shortName")
                 store.upsert_companies([rec])
                 stats["downloaded"] += 1

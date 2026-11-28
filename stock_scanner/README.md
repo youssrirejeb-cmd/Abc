@@ -276,6 +276,21 @@ valent environ 29 000 €. Sans Nvidia, le top 10 fait x3,5, comme le Nasdaq-100
 excellentes. Celles de 2020-2025 font **moins bien** que les indices (x1,7 contre x1,9 pour le S&P 500). Le biais du
 survivant, c'est-à-dire les sociétés radiées absentes de la base, gonfle aussi un peu ces chiffres.
 
+**Stratégie « satellites »** (`python run_scan.py strategy`, puis `python run_scan.py satellites`) : sociétés de plus de
+10 Md$ à la date d'achat, 5 000 €/an sur les 10 premières, conservées. Résultats :
+
+| Test | Stratégie | Nasdaq-100 | S&P 500 | MSCI World |
+|---|---|---|---|---|
+| Avril 2012-2026 (75 000 € versés) | 640 900 € (25 %/an) | 372 300 € | 256 500 € | 179 200 € |
+| Octobre 2012-2026 (autre mois) | 467 000 € (23 %/an) | 339 300 € | 240 000 € | 171 300 € |
+| Sans Nvidia (remplacée par la suivante) | 338 300 € (18 %/an) | 372 300 € | 256 500 € | 179 200 € |
+| Vérification 2019-2026, version simple | 21 %/an | 18 %/an | 16 %/an | 13 %/an |
+| Vérification 2019-2026, règles choisies sur 2012-2018 (filtre de tendance) | 13 %/an | 18 %/an | 16 %/an | 13 %/an |
+
+Ce que ça montre : les filtres de tendance et le plafond par secteur, choisis sur 2012-2018, ont **fait moins bien**
+ensuite. La règle de vente sur déclin structurel n'a rien changé (26 ventes, effet nul). La version simple est donc
+retenue par défaut. Sans Nvidia, la stratégie fait un peu moins bien que le Nasdaq-100.
+
 **Ce qu'il faut en retenir** : utilisé comme stratégie mécanique (acheter les 20 premiers à poids égal), le scanner
 **n'a pas battu les indices** sur cette période dominée par quelques méga-capitalisations. Il trouve des
 multiplicateurs (x5, x10), mais la sélection aveugle en contient trop peu. C'est un **outil de présélection et

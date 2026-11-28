@@ -9,6 +9,8 @@ Exemples :
   python run_scan.py rank AMD 2015 2017   # rang d'une société dans le backtest
   python run_scan.py study                # gagnants historiques vs échecs
   python run_scan.py simulate --amount 2000 --top 10 --start 2015   # X €/an sur les 10 premiers
+  python run_scan.py strategy             # valide la stratégie satellites (2012-2018 / 2019-...)
+  python run_scan.py satellites           # les sociétés à acheter aujourd'hui selon la stratégie
   python run_scan.py schedule --every 24  # boucle automatique (toutes les 24 h)
   python run_scan.py watch add NVDA --conviction 5 --note "IA"
 """
@@ -166,6 +168,95 @@ def cmd_simulate(a, cfg):
         print(f"\nDétail exporté : {a.csv}")
 
 
+def _strategy_rules(cfg):
+    st = cfg["strategy"]
+    return {"min_market_cap": st["min_market_cap"], "trend": st["trend"], "max_per_sector": st["max_per_sector"],
+            "top_n": st["top_n"]}
+
+
+def cmd_strategy(a, cfg):
+    """Valide la stratégie satellites (réglage 2012-2018, vérification 2019-aujourd'hui) et enregistre les règles."""
+    import pickle
+    from scanner import strategy as S
+    from scanner.config import save_local_overrides
+    ctx = _ctx(cfg)
+    st = cfg["strategy"]
+    res = S.validate(ctx, a.amount or st["amount"], a.top or st["top_n"], st["min_market_cap"], st["currency"],
+                     progress=lambda i, n, m: print(f"  [{i}/{n}] {m}", flush=True))
+    pickle.dump(res, open(resolve_path("data/strategy_validation.pkl"), "wb"))
+    print_strategy_report(res, a.amount or st["amount"])
+    ch = res["regles_choisies"]
+    local = resolve_path("config/config.local.yaml")
+    import yaml
+    ov = yaml.safe_load(open(local)) if local.exists() else {}
+    ov = ov or {}
+    ov.setdefault("strategy", {}).update({"trend": ch["tendance"],
+                                          "max_per_sector": 0 if ch["max_par_secteur"] == "illimité" else ch["max_par_secteur"]})
+    save_local_overrides(ov)
+    print("\nRègles retenues enregistrées dans config/config.local.yaml")
+
+
+def print_strategy_report(res, amount):
+    def line(label, inv, val, tri):
+        return f"  {label:28s} investi {inv:>9,.0f} -> {val:>10,.0f}  ({(tri or 0) * 100:5.1f} %/an)"
+    ch = res["regles_choisies"]
+    print(f"\nRègles choisies sur 2012-2018 : tendance = {ch['tendance']}, max par secteur = {ch['max_par_secteur']}, "
+          f"top {ch['top_n']}, capitalisation >= {ch['min_market_cap'] / 1e9:.0f} Md$")
+    print("\nToutes les variantes (rendement annuel apprentissage | vérification) :")
+    for v in res["variantes"]:
+        print(f"  tendance {v['tendance']:12s} max/secteur {str(v['max_par_secteur']):8s} "
+              f"{(v['tri_apprentissage'] or 0) * 100:6.1f} % | {(v['tri_verification'] or 0) * 100:6.1f} %")
+    ver = res["verification"]
+    n = len(ver["dates"])
+    print(f"\nVÉRIFICATION 2019-aujourd'hui (règles figées, {n} versements de {amount:.0f}) :")
+    r = ver["resultat"]
+    print(line("Stratégie", r["investi"], r["valeur"], r["tri"]))
+    for k, b in ver["indices"].items():
+        print(line(k, r["investi"], b["valeur"], b["tri"]))
+    for key, lab, idx in (("complet_avril", "COMPLET avril 2012-aujourd'hui", "indices_avril"),
+                          ("complet_octobre", "COMPLET octobre (autre mois)", "indices_octobre")):
+        r = res[key]
+        print(f"\n{lab} :")
+        print(line("Stratégie", r["investi"], r["valeur"], r["tri"]))
+        for k, b in res[idx].items():
+            print(line(k, r["investi"], b["valeur"], b["tri"]))
+    r = res["sans_meilleur_gagnant"]
+    print(f"\nSans le meilleur gagnant ({res['meilleur_gagnant']}, remplacé par la société suivante) :")
+    print(line("Stratégie", r["investi"], r["valeur"], r["tri"]))
+    r = res["sans_regle_de_vente"]
+    print("Sans la règle de vente :")
+    print(line("Stratégie", r["investi"], r["valeur"], r["tri"]))
+    ventes = res["complet_avril"]["ventes"]
+    if len(ventes):
+        print(f"\nVentes déclenchées (déclin structurel) : {len(ventes)}")
+        for v in ventes.itertuples():
+            print(f"  {v.date_vente} : {v.ticker} (acheté {v.date_achat}) {v.investi:,.0f} -> {v.produit:,.0f} — {v.raison}")
+    ach = res["complet_avril"]["achats"]
+    print("\nAchats par année :")
+    for d, g in ach.groupby("date"):
+        print(f"  {d[:4]} : " + ", ".join(g["ticker"]))
+
+
+def cmd_satellites(a, cfg):
+    """Sélection du jour selon les règles validées."""
+    from scanner import strategy as S
+    ctx = _ctx(cfg)
+    st = cfg["strategy"]
+    df = S.todays_selection(ctx, _strategy_rules(cfg), exclude_indices=st.get("exclude_nasdaq100_today", True))
+    if df.empty:
+        print("Aucune sélection (lancez d'abord `python run_scan.py full`).")
+        return
+    amt = a.amount or st["amount"]
+    df["montant"] = amt / len(df)
+    df["market_cap"] = (df["market_cap"] / 1e9).round(0)
+    df["drawdown"] = (df["drawdown"] * 100).round(0)
+    print(f"\nSélection satellites ({len(df)} sociétés, {amt:.0f} {st['currency']} à parts égales) — "
+          f"règles : tendance {st['trend']}, max {st['max_per_sector']} par secteur, >= {st['min_market_cap'] / 1e9:.0f} Md$, "
+          + ("hors Nasdaq-100" if st.get("exclude_nasdaq100_today", True) else "Nasdaq-100 inclus"))
+    print(df[["ticker", "name", "sector", "score", "profiles", "market_cap", "drawdown", "risk_level", "montant"]]
+          .to_string(index=False))
+
+
 def cmd_schedule(a, cfg):
     from scanner.pipeline import run_full
     while True:
@@ -220,6 +311,11 @@ def main():
     r.add_argument("years", nargs="+")
     r.add_argument("--semiannual", action="store_true", help="dates de sélection en avril ET octobre")
     sub.add_parser("study")
+    sg = sub.add_parser("strategy", help="valide la stratégie satellites et enregistre les règles retenues")
+    sg.add_argument("--amount", type=float)
+    sg.add_argument("--top", type=int)
+    sat = sub.add_parser("satellites", help="sélection du jour selon la stratégie satellites")
+    sat.add_argument("--amount", type=float)
     sm = sub.add_parser("simulate", help="X € par an sur les N premiers du scanner, conservés jusqu'à aujourd'hui")
     sm.add_argument("--amount", type=float, default=1000)
     sm.add_argument("--top", type=int, default=10)
@@ -240,7 +336,7 @@ def main():
     cfg = load_config(a.config)
     setup_logging(resolve_path(cfg["general"]["log_path"]))
     {"full": cmd_full, "analyze": cmd_analyze, "top": cmd_top, "backtest": cmd_backtest, "rank": cmd_rank,
-     "study": cmd_study, "simulate": cmd_simulate, "schedule": cmd_schedule, "watch": cmd_watch}[a.cmd](a, cfg)
+     "study": cmd_study, "simulate": cmd_simulate, "strategy": cmd_strategy, "satellites": cmd_satellites, "schedule": cmd_schedule, "watch": cmd_watch}[a.cmd](a, cfg)
 
 
 if __name__ == "__main__":

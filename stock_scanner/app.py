@@ -153,6 +153,27 @@ def page_dashboard():
     c[3].metric("Profil F (retournement)", int(df["profiles"].str.contains("F").sum()))
     c[4].metric("Score médian", f"{df['global_score'].median():.0f}")
 
+    st.subheader("🛰 Sélection satellites du jour (stratégie validée)")
+    stc = C["strategy"]
+    st.caption(f"Sociétés ≥ {stc['min_market_cap'] / 1e9:.0f} Md$, filtre de tendance « {stc['trend']} », "
+               f"max {stc['max_per_sector']} par secteur, pas de déclin structurel"
+               + (", hors Nasdaq-100 (déjà dans ton ETF)" if stc.get("exclude_nasdaq100_today", True) else "")
+               + ". Ta note de conviction (watchlist) est prise en compte dans le classement.")
+    try:
+        from scanner import strategy as S
+        from scanner.pipeline import make_context
+        rules = {"min_market_cap": stc["min_market_cap"], "trend": stc["trend"],
+                 "max_per_sector": stc["max_per_sector"], "top_n": stc["top_n"]}
+        sel = S.todays_selection(make_context(C), rules, stc.get("exclude_nasdaq100_today", True), run_id)
+        if not sel.empty:
+            amt = st.number_input("Montant à investir", 500, 1_000_000, int(stc["amount"]), step=500, key="sat_amt")
+            sel = sel.assign(montant=round(amt / len(sel), 2), market_cap=sel["market_cap"].map(fmt_cap),
+                             drawdown=sel["drawdown"].map(fmt_pct))
+            st.dataframe(sel[["ticker", "name", "sector", "score", "profiles", "market_cap", "drawdown", "risk_level",
+                              "montant"]], hide_index=True, use_container_width=True)
+    except Exception as exc:  # noqa: BLE001
+        st.caption(f"Sélection indisponible : {exc}")
+
     st.subheader("Meilleures opportunités")
     top = opp.sort_values("global_score", ascending=False).head(15)
     show = top[["ticker", "name", "sector", "market_cap", "global_score", "personal_score", "profiles", "risk_level",
