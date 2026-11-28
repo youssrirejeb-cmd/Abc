@@ -279,11 +279,12 @@ survivant, c'est-à-dire les sociétés radiées absentes de la base, gonfle aus
 **Stratégie « satellites »** (`python run_scan.py strategy`, puis `python run_scan.py satellites`) : sociétés de plus de
 10 Md$ à la date d'achat, 5 000 €/an sur les 10 premières, conservées. Résultats :
 
-| Test | Stratégie | Nasdaq-100 | S&P 500 | MSCI World |
+| Test (version simple, sans filtre) | Stratégie | Nasdaq-100 | S&P 500 | MSCI World |
 |---|---|---|---|---|
-| Avril 2012-2026 (75 000 € versés) | 640 900 € (25 %/an) | 372 300 € | 256 500 € | 179 200 € |
-| Octobre 2012-2026 (autre mois) | 467 000 € (23 %/an) | 339 300 € | 240 000 € | 171 300 € |
-| Sans Nvidia (remplacée par la suivante) | 338 300 € (18 %/an) | 372 300 € | 256 500 € | 179 200 € |
+| Avril 2012-2026 (75 000 € versés) | 518 200 € (22,7 %/an) | 372 300 € | 256 500 € | 179 200 € |
+| Octobre 2012-2026 (autre mois) | 488 600 € (23,2 %/an) | 339 300 € | 240 000 € | 171 300 € |
+| Sans Nvidia (remplacée par la suivante) | 331 800 € (17,7 %/an) | 372 300 € | 256 500 € | 179 200 € |
+| Sans Nvidia, Microsoft, Micron, Lam Research | 256 100 € (14,8 %/an) | 372 300 € | 256 500 € | 179 200 € |
 | Vérification 2019-2026, version simple | 21 %/an | 18 %/an | 16 %/an | 13 %/an |
 | Vérification 2019-2026, règles choisies sur 2012-2018 (filtre de tendance) | 13 %/an | 18 %/an | 16 %/an | 13 %/an |
 
