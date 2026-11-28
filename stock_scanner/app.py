@@ -504,16 +504,45 @@ def page_company():
                 f"{k} (vent porteur {v['tailwind']:.2f}, mots-clés : {', '.join(v['keywords'][:4])})" for k, v in th["themes"].items()))
     with tabs[5]:
         diag = det.get("diagnosis", {})
-        st.markdown(f"### Diagnostic : {diag.get('label')}")
+        cat = diag.get("category")
+        verdict = {
+            "compression_valorisation": ("🟢", "success", "Bon signe : l'entreprise va bien, c'est seulement son prix qui a baissé."),
+            "bulle_degonflee": ("🟢", "success", "Plutôt bon signe : l'entreprise va bien, mais elle était très chère au sommet. "
+                                                "Vérifie qu'elle n'est pas encore chère aujourd'hui (onglet Valorisation)."),
+            "creux_cyclique": ("🟠", "warning", "À comprendre : secteur cyclique, les ventes ont baissé mais peuvent repartir."),
+            "pression_marges": ("🟠", "warning", "À comprendre : les marges baissent. Temporaire ou durable ? Lis les risques."),
+            "mixte": ("🟠", "warning", "Mélange de causes : à analyser au cas par cas."),
+            "indetermine": ("⚪", "info", "Pas assez de données au moment du sommet pour expliquer la baisse."),
+            "pas_de_baisse": ("⚪", "info", "Pas de baisse importante : rien à diagnostiquer."),
+            "degradation_fondamentale": ("🔴", "error", "Mauvais signe : c'est l'entreprise elle-même qui va moins bien "
+                                                       "(ventes et marges en recul). À éviter."),
+            "detresse_financiere": ("🔴", "error", "Mauvais signe : trop de dette ou trésorerie qui fond. À éviter."),
+            "dilution": ("🔴", "error", "Mauvais signe : beaucoup d'actions nouvelles émises, ta part se réduit. À éviter."),
+        }.get(cat, ("⚪", "info", ""))
+        st.markdown(f"### {verdict[0]} Verdict : {diag.get('label')}")
+        if verdict[2]:
+            getattr(st, verdict[1])(verdict[2])
+        st.caption("C'est CE verdict qui compte (🟢 bon · 🟠 à comprendre · 🔴 à éviter). "
+                   "Les couleurs du graphique ci-dessous indiquent seulement si chaque élément a monté ou baissé.")
         for e in diag.get("explanations", []):
             st.markdown(f"- {e}")
         dec = diag.get("decomposition")
         if dec:
-            fig = go.Figure(go.Waterfall(x=["CA", "Multiple P/S", "Nombre d'actions", "Variation du cours"],
-                                         measure=["relative", "relative", "relative", "total"],
-                                         y=[dec["revenue"] * 100, dec["multiple"] * 100, dec["shares"] * 100, 0]))
-            fig.update_layout(title="Décomposition de la variation du cours depuis le sommet (en log, %)", height=330)
+            import math as _m
+            real = {k: _m.exp(v) - 1 for k, v in dec.items()}
+            labels = ["Chiffre d'affaires", "Prix payé par le marché (multiple P/S)", "Effet de la dilution sur le cours",
+                      "Cours de l'action"]
+            vals = [real["revenue"], real["multiple"], real["shares"], real["price"]]
+            fig = go.Figure(go.Bar(
+                x=labels, y=[v * 100 for v in vals],
+                marker_color=["#8a8f98", "#8a8f98", "#8a8f98", "#4a7bd0"],
+                text=[f"{v * 100:+.0f} %" for v in vals], textposition="outside"))
+            fig.update_layout(title="Depuis le plus haut : qu'est-ce qui a bougé ? (variations réelles)", height=360,
+                              yaxis_title="%", showlegend=False)
             st.plotly_chart(fig, use_container_width=True)
+            st.caption("Lecture : si le chiffre d'affaires monte et que seul le « prix payé par le marché » baisse, l'entreprise "
+                       "va bien et c'est son prix qui a baissé. Si le chiffre d'affaires baisse, c'est l'entreprise qui va moins "
+                       "bien. « Effet de la dilution » : négatif si la société a émis des actions (ta part se réduit), positif si elle en a racheté.")
         if diag.get("is_structural"):
             st.error("La baisse semble structurelle : la décote n'est PAS considérée comme une opportunité.")
         c1, c2 = st.columns(2)
