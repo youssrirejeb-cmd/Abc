@@ -8,6 +8,7 @@ Exemples :
   python run_scan.py backtest --start 2012 --end 2024 --top 20
   python run_scan.py rank AMD 2015 2017   # rang d'une société dans le backtest
   python run_scan.py study                # gagnants historiques vs échecs
+  python run_scan.py simulate --amount 2000 --top 10 --start 2015   # X €/an sur les 10 premiers
   python run_scan.py schedule --every 24  # boucle automatique (toutes les 24 h)
   python run_scan.py watch add NVDA --conviction 5 --note "IA"
 """
@@ -136,6 +137,34 @@ def cmd_study(a, cfg):
     print(pd.DataFrame(st["profile"]).round(3).to_string())
 
 
+def cmd_simulate(a, cfg):
+    """Chaque année X € répartis sur les N premiers du scanner, conservés jusqu'à aujourd'hui."""
+    import pandas as pd
+    from scanner.backtest import list_backtests
+    from scanner.simulation import simulate
+    ctx = _ctx(cfg)
+    bid = a.backtest or int(list_backtests(ctx).iloc[0]["id"])
+    s = simulate(ctx, bid, a.amount, a.top, a.start, a.end, a.currency)
+    S = s["summary"]
+    pd.set_option("display.width", 220)
+    print(f"\n{a.amount:.0f} {a.currency}/an sur les {a.top} premiers, {s['params']['debut']}-{s['params']['fin']}, "
+          f"valorisé au {s['params']['date_valorisation']} (backtest #{bid})")
+    print(f"  Scanner      : investi {S['investi']:,.0f} -> {S['valeur']:,.0f} (x{S['multiple']:.2f}, {S['taux_annuel'] * 100:.1f} %/an)")
+    for n, b in s["benchmarks"].items():
+        print(f"  {n:12s} : investi {b['investi']:,.0f} -> {b['valeur']:,.0f} (x{b['multiple']:.2f}, {(b['taux_annuel'] or 0) * 100:.1f} %/an)")
+    print(f"  Lignes : {S['lignes']} | en hausse {S['en_hausse']} | en baisse {S['en_baisse']} | x2+ {S['x2_ou_plus']} | "
+          f"x5+ {S['x5_ou_plus']} | x10+ {S['x10_ou_plus']} | -50 % ou pire {S['perte_50_ou_plus']}")
+    print("\nPar année d'achat :")
+    print(s["per_year"].round(2).to_string(index=False))
+    print("\nDétail (meilleure → pire) :")
+    for y, g in s["lines"].groupby("annee"):
+        g = g.sort_values("multiple", ascending=False)
+        print(f"  {y} : " + " | ".join(f"{r.ticker} x{r.multiple:.2f}" for r in g.itertuples()))
+    if a.csv:
+        s["lines"].to_csv(a.csv, index=False)
+        print(f"\nDétail exporté : {a.csv}")
+
+
 def cmd_schedule(a, cfg):
     from scanner.pipeline import run_full
     while True:
@@ -189,6 +218,14 @@ def main():
     r.add_argument("years", nargs="+")
     r.add_argument("--semiannual", action="store_true", help="dates de sélection en avril ET octobre")
     sub.add_parser("study")
+    sm = sub.add_parser("simulate", help="X € par an sur les N premiers du scanner, conservés jusqu'à aujourd'hui")
+    sm.add_argument("--amount", type=float, default=1000)
+    sm.add_argument("--top", type=int, default=10)
+    sm.add_argument("--start", type=int)
+    sm.add_argument("--end", type=int)
+    sm.add_argument("--currency", default="EUR", choices=["EUR", "USD"])
+    sm.add_argument("--backtest", type=int, help="numéro du backtest (défaut : le dernier)")
+    sm.add_argument("--csv")
     s = sub.add_parser("schedule")
     s.add_argument("--every", type=float, default=24)
     w = sub.add_parser("watch")
@@ -201,7 +238,7 @@ def main():
     cfg = load_config(a.config)
     setup_logging(resolve_path(cfg["general"]["log_path"]))
     {"full": cmd_full, "analyze": cmd_analyze, "top": cmd_top, "backtest": cmd_backtest, "rank": cmd_rank,
-     "study": cmd_study, "schedule": cmd_schedule, "watch": cmd_watch}[a.cmd](a, cfg)
+     "study": cmd_study, "simulate": cmd_simulate, "schedule": cmd_schedule, "watch": cmd_watch}[a.cmd](a, cfg)
 
 
 if __name__ == "__main__":

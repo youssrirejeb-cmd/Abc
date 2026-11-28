@@ -259,6 +259,23 @@ environ 10 minutes ensuite.
 Sur les 100 lignes évaluables à 10 ans, 61 ont réalisé au moins x2, 26 au moins x5 et 12 au moins x10. 37 % ont battu
 le S&P 500. La couverture de l'univers historique va de 47 % (2011) à 81 % (2023).
 
+**Investissement programmé** (`python run_scan.py simulate --amount 1000 --top 10 --start 2015`) : chaque mois d'avril
+de 2015 à 2025, 1 000 € répartis sur les 10 premiers du scanner, **conservés jusqu'au 28/11/2026**, en euros :
+
+| | Investi | Valeur | Rendement annuel (TRI) |
+|---|---|---|---|
+| Scanner, top 10 | 11 000 € | 66 948 € | 26,2 % |
+| Scanner, top 20 | 11 000 € | 52 740 € | 22,8 % |
+| Nasdaq-100 | 11 000 € | 38 562 € | 18,3 % |
+| S&P 500 | 11 000 € | 29 578 € | 14,5 % |
+| MSCI World | 11 000 € | 23 055 € | 10,9 % |
+
+L'écart avec le backtest « rebalancé » vient de la conservation : revendre chaque année coupe les gagnants, alors que
+les conserver laisse courir les multiplicateurs. Ce résultat dépend fortement de Nvidia : 200 € investis (2015 et 2017)
+valent environ 29 000 €. Sans Nvidia, le top 10 fait x3,5, comme le Nasdaq-100. Les sélections 2015-2019 ont été
+excellentes. Celles de 2020-2025 font **moins bien** que les indices (x1,7 contre x1,9 pour le S&P 500). Le biais du
+survivant, c'est-à-dire les sociétés radiées absentes de la base, gonfle aussi un peu ces chiffres.
+
 **Ce qu'il faut en retenir** : utilisé comme stratégie mécanique (acheter les 20 premiers à poids égal), le scanner
 **n'a pas battu les indices** sur cette période dominée par quelques méga-capitalisations. Il trouve des
 multiplicateurs (x5, x10), mais la sélection aveugle en contient trop peu. C'est un **outil de présélection et

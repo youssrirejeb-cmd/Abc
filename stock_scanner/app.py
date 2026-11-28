@@ -613,6 +613,42 @@ def page_backtest():
     c[2].metric("x2 / x5 / x10 en 5 ans", f"{hs.get('n_x2_5y', 0)} / {hs.get('n_x5_5y', 0)} / {hs.get('n_x10_5y', 0)}")
     c[3].metric("Radiations (perte totale)", hs.get("radiations_perte_totale", 0))
     st.json(hs, expanded=False)
+    st.subheader("Simulation : chaque année X € sur les premiers du scanner")
+    st.caption("Chaque année à la date de sélection, le montant est réparti à parts égales sur les N premières sociétés "
+               "et les lignes sont CONSERVÉES jusqu'à aujourd'hui (pas de revente). Dividendes réinvestis, conversion en euros.")
+    c = st.columns(4)
+    amt = c[0].number_input("Montant par an (€)", 100, 1_000_000, 1000, step=500)
+    topn = c[1].selectbox("Nombre de sociétés", [5, 10, 20], index=1)
+    yrs = sorted({int(d[:4]) for d in res["dates"]})
+    y0 = c[2].selectbox("Première année", yrs, index=yrs.index(2015) if 2015 in yrs else 0)
+    y1 = c[3].selectbox("Dernière année", yrs, index=len(yrs) - 1)
+    from scanner.simulation import simulate
+    try:
+        sim = simulate(_ctx_like(), int(bid), float(amt), int(topn), int(y0), int(y1))
+    except Exception as exc:  # noqa: BLE001
+        st.warning(f"Simulation impossible : {exc}")
+        sim = None
+    if sim and sim["summary"]:
+        S = sim["summary"]
+        cc = st.columns(len(sim["benchmarks"]) + 1)
+        cc[0].metric("Scanner", f"{S['valeur']:,.0f} €".replace(",", " "), f"x{S['multiple']:.2f} · {S['taux_annuel'] * 100:.1f} %/an")
+        for i, (n, b) in enumerate(sim["benchmarks"].items(), start=1):
+            cc[i].metric(n, f"{b['valeur']:,.0f} €".replace(",", " "), f"x{b['multiple']:.2f} · {(b['taux_annuel'] or 0) * 100:.1f} %/an")
+        st.caption(f"Investi : {S['investi']:,.0f} € · {S['lignes']} lignes : {S['en_hausse']} en hausse, {S['en_baisse']} en baisse, "
+                   f"{S['x2_ou_plus']} ≥ x2, {S['x5_ou_plus']} ≥ x5, {S['x10_ou_plus']} ≥ x10, {S['perte_50_ou_plus']} à −50 % ou pire. "
+                   + (f"Les 5 meilleures lignes font {S['part_du_gain_top5'] * 100:.0f} % du gain." if S.get("part_du_gain_top5") else ""))
+        st.dataframe(sim["per_year"].round(2), hide_index=True, use_container_width=True)
+        L = sim["lines"].copy()
+        L["résultat"] = np.where(L["multiple"] >= 1, "hausse", "baisse")
+        st.plotly_chart(px.scatter(L, x="annee", y="multiple", color="résultat", hover_name="ticker", log_y=True,
+                                   hover_data=["nom", "investi", "valeur_aujourdhui"],
+                                   title="Chaque ligne achetée : multiple de sa valeur aujourd'hui (échelle log)"),
+                        use_container_width=True)
+        st.dataframe(L.sort_values(["annee", "multiple"], ascending=[True, False]).round(2), hide_index=True,
+                     use_container_width=True)
+        st.caption("⚠ Les sociétés radiées sans historique de cours ne figurent pas dans la base (biais du survivant) : "
+                   "les résultats réels auraient été un peu moins bons.")
+
     st.subheader("Rang des sociétés suivies")
     tr = pd.DataFrame(res.get("tracked") or [])
     if not tr.empty:

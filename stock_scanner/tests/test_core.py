@@ -278,3 +278,10 @@ def test_scoring_robust_to_text_values():
 
 def test_themes_with_missing_summary():
     assert detect_themes(float("nan"), "Semiconductors", None, CFG["themes"])["tailwind"] > 0
+
+
+def test_money_weighted_rate():
+    from scanner.simulation import money_weighted_rate
+    lines = pd.DataFrame([{"date_achat": "2020-11-28", "investi": 1000.0, "valeur_aujourdhui": 2000.0}])
+    r = money_weighted_rate(lines, np.datetime64("2026-11-28"))
+    assert r == pytest.approx(2 ** (1 / 6) - 1, abs=0.002)
