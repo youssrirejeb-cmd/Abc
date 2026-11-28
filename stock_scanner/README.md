@@ -1,0 +1,245 @@
+# Scanner « futurs grands gagnants » — guide d'installation et d'utilisation
+
+Outil local d'aide à la décision pour l'investisseur **long terme** (5 à 15 ans). Il analyse automatiquement
+plusieurs milliers de sociétés cotées : grandes, moyennes et petites, dans les indices ou non, y compris celles qui
+ont chuté ou qui stagnent. Il fait ressortir celles qui ont une activité solide, un avantage
+concurrentiel et un potentiel que **le cours n'intègre pas encore**, comme Nvidia en 2014-2015.
+
+> ⚠ Aucun outil ne peut prédire le prochain Nvidia. Le scanner sert à **trier** le marché et à dire **pourquoi** une
+> société mérite d'être étudiée. Ce n'est pas un conseil en investissement : vérifiez toujours dans les rapports annuels.
+
+---
+
+## 1. Installation
+
+Prérequis : **Python 3.10+** (testé avec 3.13) et une connexion Internet.
+
+```bash
+cd stock_scanner
+python -m venv .venv
+# Windows : .venv\Scripts\activate      macOS / Linux : source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Ouvrez `config/config.yaml` et remplacez la ligne `sec_user_agent` par **votre nom et votre e-mail**. La SEC
+l'exige pour accéder gratuitement à ses données. Exemple : `"Jean Dupont jean.dupont@mail.fr"`.
+
+### Sources de données (gratuites, sans clé)
+| Source | Données |
+|---|---|
+| **SEC EDGAR** (XBRL companyfacts, frames) | Comptes de toutes les sociétés cotées aux États-Unis, ADR étrangères comprises, depuis 2009, **avec la date de dépôt de chaque chiffre** (backtest sans biais d'anticipation) |
+| **Yahoo Finance** (`yfinance`) | Cours depuis l'introduction en Bourse, splits, dividendes, secteur, pays, description, PER prévisionnel, consensus des analystes, comptes des sociétés non américaines (4-5 ans), taux de change |
+| **Wikipédia** | Composition actuelle du S&P 500 et du Nasdaq-100 |
+| **Claude (optionnel)** | Analyse stratégique qualitative : position concurrentielle, dépendance clients, risques réglementaires. Variable `ANTHROPIC_API_KEY` requise |
+
+---
+
+## 2. Démarrage rapide
+
+```bash
+streamlit run app.py
+```
+L'application s'ouvre dans le navigateur (http://localhost:8501). Cliquez sur **« ▶ Analyse complète »** dans la barre
+latérale.
+
+Le premier lancement télécharge environ 6 000 historiques de cours, puis les comptes SEC et les métadonnées d'environ
+3 000 sociétés de plus de 300 M$. Comptez **45 à 90 minutes**. Les lancements suivants sont beaucoup plus rapides : les
+comptes ne sont retéléchargés que tous les 30 jours et les métadonnées tous les 7 jours.
+
+Tout est aussi disponible en ligne de commande :
+
+```bash
+python run_scan.py full --max 300        # premier essai rapide (300 plus grandes sociétés + indices)
+python run_scan.py full                  # univers complet
+python run_scan.py analyze               # recalcul des scores sans retéléchargement (après un changement de config)
+python run_scan.py top -n 40             # meilleures sociétés du dernier run
+python run_scan.py backtest --start 2012 --end 2024 --top 20
+python run_scan.py rank AMD 2015 2017    # rang d'une société dans le scanner à ces dates (point-in-time)
+python run_scan.py study                 # gagnants historiques vs échecs
+python run_scan.py watch add NVDA --conviction 5 --note "Thèse IA" --target 120
+python run_scan.py schedule --every 24   # exécution automatique toutes les 24 h
+python -m pytest tests                   # tests
+```
+
+### Automatisation
+* **Intégrée** : `python run_scan.py schedule --every 24` (laisser tourner).
+* **Planificateur du système** (recommandé) :
+  * Linux / macOS (`crontab -e`) : `30 6 * * 1-5 cd /chemin/stock_scanner && .venv/bin/python run_scan.py full`
+  * Windows : Planificateur de tâches → action `C:\chemin\stock_scanner\.venv\Scripts\python.exe run_scan.py full`,
+    dossier de départ `C:\chemin\stock_scanner`.
+
+Chaque run met à jour les données, recalcule les scores, détecte les nouvelles opportunités et les changements
+importants, alimente la page Alertes et envoie les alertes par e-mail ou webhook si vous l'avez configuré.
+
+---
+
+## 3. Guide d'utilisation
+
+### Tableau de bord
+Nombre de sociétés analysées, opportunités détectées, sociétés en profil B (type Nvidia 2015) et en profil F
+(retournement), meilleures opportunités, répartition par secteur, par pays et par profil.
+
+### Opportunités
+Tableau filtrable par score, risque, baisse depuis le sommet, profil, secteur, pays, capitalisation et indice (dont
+« hors S&P 500 et Nasdaq-100 »). Il est triable et exportable en CSV. Sélectionnez une ligne pour ouvrir la fiche.
+
+### Fiche entreprise
+| Onglet | Contenu |
+|---|---|
+| Scores | Radar des sous-scores, **explication** des points forts et faibles, détail indicateur par indicateur, taux de couverture des données |
+| Cours | Historique sur 5, 10 et 15 ans ou depuis l'origine (log), plus haut historique, performances, drawdown, splits et reverse splits |
+| Finances | CA, bénéfice net, FCF, marges, nombre d'actions, tableau des indicateurs |
+| Valorisation | Historique des P/S, PER, EV/EBITDA et EV/FCF sur 15 ans avec médiane. Position dans l'historique, face aux concurrents et face à la **croissance implicite** |
+| Concurrents | Sociétés de la même industrie, de taille proche. Indicateurs d'avantage concurrentiel et thèmes séculaires |
+| Baisse & rebond | **Diagnostic de la baisse**, avec la décomposition CA / multiple / dilution. Raisons d'un rebond, catalyseurs, risques |
+| Scénarios | Pessimiste, central et optimiste à 5, 10 et 15 ans. Conditions d'un x2, x3, x5 ou x10 et leur réalisme |
+| Stratégie (IA) | Analyse qualitative générée par Claude (optionnelle, mise en cache, à vérifier) |
+| Watchlist | Ajout avec **note de conviction 1 à 5**, note, prix cible et seuils d'alerte. Évolution des scores |
+
+### Watchlist et note de conviction
+La note de conviction (1 à 5, 3 = neutre) entre dans l'analyse via un **score personnalisé** :
+`score personnalisé = score global + (conviction − 3) × 4 points` (réglable : `scoring.conviction_points_per_level`).
+Le score global **objectif** n'est jamais modifié et les deux sont affichés côte à côte. Le tableau des opportunités
+peut être trié sur le score personnalisé. Les sociétés de la watchlist reçoivent aussi en priorité les estimations
+des analystes et déclenchent des alertes : prix cible atteint, seuils de baisse, seuils de score.
+
+### Backtest
+Choisissez la période, le nombre de sociétés, la capitalisation minimale, le mode de sélection (meilleurs scores,
+opportunités, un profil) et les sociétés à suivre. Résultats affichés :
+* rendement annualisé, rendement total, drawdown maximal, volatilité et Sharpe, comparés au **Nasdaq-100 (QQQ)**, au
+  **S&P 500 (SPY)** et au **MSCI World**,
+* taux de réussite (périodes et lignes battant le S&P 500, à 3, 5 et 10 ans), nombre de x2, x5 et x10,
+* **rang des sociétés suivies** à chaque date (par exemple le rang d'AMD en 2015 et 2017) avec l'explication du score,
+* la liste complète des sélections et le taux de couverture de l'univers historique.
+
+### Gagnants historiques
+Indicateurs point-in-time de Nvidia, AMD, Broadcom, Netflix, Microsoft, Apple, Amazon, ASML, etc. **avant** leur
+envolée, comparés à ceux de sociétés prometteuses qui ont échoué (Intel, GoPro, Peloton, Zoom, Teladoc, BlackBerry,
+GE, Plug Power, etc.). Une page classe les sociétés actuelles par **ressemblance aux gagnants moins ressemblance aux
+échecs**.
+
+---
+
+## 4. Méthode
+
+### 4.1 Indicateurs (point-in-time)
+Pour chaque société et chaque date, le moteur reconstitue **ce qui était publié à cette date** :
+* **Cours** : cours actuel, plus haut historique, drawdown, performances sur 1, 3, 5, 10 et 15 ans (dividendes
+  réinvestis), volatilité. La capitalisation est calculée avec le cours réellement coté et le nombre d'actions publié,
+  ce qui intègre splits et dilution.
+* **Finances** sur 12 mois glissants (dernier exercice + cumul trimestriel) : CA et croissance (1 an, 3, 5 et 10 ans,
+  accélération, régularité), marges brute, opérationnelle, nette et FCF et leur évolution, ROIC, ROE, R&D, dette,
+  trésorerie, couverture des intérêts, dilution, croissance du BPA.
+* **Valorisation** : PER, PER prévisionnel, P/S, EV/CA, EV/EBITDA, EV/FCF, rendement FCF. Elle est comparée à
+  l'historique sur 10 ans (percentile), aux concurrents (percentile dans l'industrie) et à la croissance future via un
+  **DCF inversé**. Celui-ci calcule la croissance annuelle du CA sur 10 ans que le cours actuel suppose.
+  **L'écart entre la croissance attendue et la croissance implicite** est le signal clé du profil Nvidia 2015 : le
+  marché anticipait alors presque 0 %.
+
+### 4.2 Scores (0-100), tous expliqués
+| Score | Contenu |
+|---|---|
+| Qualité | marges, ROIC, marge FCF, régularité, dilution |
+| Solidité financière | dette nette/EBITDA, couverture des intérêts, liquidité, FCF/autonomie, fonds propres |
+| Valorisation | rendement FCF, EV/CA ajusté de la marge brute, PER, PER prévisionnel, EV/EBITDA, historique, concurrents, écart de croissance |
+| Croissance | CA 3 ans et 1 an, BPA, évolution des marges, consensus N+1 |
+| Potentiel | thème séculaire, R&D, scalabilité, écart de croissance, accélération, marge de progression liée à la taille, levier opérationnel |
+| Avantage concurrentiel | niveau et stabilité de la marge brute, persistance du ROIC, rang dans l'industrie, poids de la R&D |
+| Décote | baisse depuis le sommet, **comptée seulement si qualité et solidité sont là, et annulée si la baisse est structurelle** |
+| Catalyseurs | accélération, amélioration des marges, révisions des analystes, fondamentaux en hausse et cours en retard |
+| Risque | dette, autonomie, dilution, volatilité, baisse du CA, pertes, taille, réglementation, valorisation, baisse structurelle |
+
+Le score global est une moyenne pondérée réglable (le risque compte via 100 − risque), avec une pénalité en cas de
+déclin structurel. Les indicateurs manquants sont exclus : un score fondé sur peu de données est ramené vers 50 et le
+taux de couverture est affiché.
+
+### 4.3 Pourquoi a-t-elle baissé ?
+La variation du cours depuis le sommet est décomposée en **variation du CA + variation du multiple P/S − dilution**.
+La baisse est ensuite classée parmi : *compression du multiple* (fondamentaux intacts), *bulle dégonflée*, *creux
+cyclique*, *pression sur les marges*, *dégradation fondamentale*, *dilution* ou *détresse financière*. Les trois
+dernières sont **structurelles** : aucune décote n'est alors comptée comme une opportunité.
+
+### 4.4 Profils détectés (seuils dans `config.yaml → detection.profiles`)
+| Profil | Règle principale |
+|---|---|
+| **A · Leader délaissé** | capitalisation ≥ 10 Md$, qualité et avantage concurrentiel ≥ 60, baisse ≥ 30 %, baisse non structurelle |
+| **B · Potentiel sous-estimé** (type Nvidia 2014-2015) | société établie (≥ 2 Md$), thème porteur, potentiel ≥ 65, qualité ≥ 55, valorisation ≥ 45, croissance implicite < croissance attendue |
+| **C · En transformation** | accélération du CA ou expansion des marges, sur un thème porteur |
+| **D · Future dominante** | croissance ≥ 70, avantage concurrentiel ≥ 60, marge brute ≥ 50 %, CA +20 %/an sur 3 ans |
+| **E · Récupération** | baisse ≥ 50 %, bilan solide, qualité correcte, CA stable, baisse non structurelle |
+| **F · Retournement** | CA qui **réaccélère** (≥ +5 % sur 1 an) **après plusieurs années de baisse** (CAGR des 3 années précédentes ≤ 0 ou au moins 2 années de recul), **marges qui remontent**, **R&D maintenue** (pas de coupe > 5 % sur 1 an ni > 15 % sur 3 ans, R&D ≥ 3 % du CA), **trésorerie suffisante** (dette nette/EBITDA ≤ 2,5, ou ≥ 2 ans d'autonomie, ou FCF positif et liquidité ≥ 1,2) |
+
+### 4.5 Scénarios et objectifs x2 à x10
+Trois scénarios à 5, 10 et 15 ans sont construits à partir du CA, de la croissance historique et du consensus, avec
+une croissance qui décroît vers 3 %. La marge nette converge vers une cible plafonnée par la marge brute et le PER de
+sortie dépend de la croissance restante (borné entre 10 et 35). La dilution est intégrée.
+Pour chaque objectif (x2, x3, x5, x10) et chaque horizon, l'outil calcule le **CA, la croissance, la marge et la
+valorisation nécessaires**. Il les compare aux **taux de base empiriques**, c'est-à-dire à la part des sociétés de
+taille comparable de la base qui ont réellement atteint cette croissance. Un objectif qui exige plus de 45 % de
+croissance annuelle ou une capitalisation supérieure à 1,5 fois la plus grande société mondiale est déclaré
+**irréaliste**.
+
+### 4.6 Backtest et biais
+* **Biais d'anticipation** : seuls les comptes *déposés* avant la date sont utilisés (date « filed » de la SEC), avec les
+  cours jusqu'à cette date. Les thèmes sont détectés sur le seul libellé d'industrie, car la description actuelle
+  d'une société parle de ses succès récents. Les estimations d'analystes ne sont pas utilisées, faute d'historique
+  gratuit.
+* **Biais du survivant** : la base inclut les cas d'échecs connus. Pour les radiations, une chute avant la radiation
+  compte comme une perte totale, sinon la sortie se fait au dernier cours (cas typique d'une acquisition). Les sources
+  gratuites ne fournissent **pas** les cours des sociétés disparues : le rapport mesure donc la **couverture de
+  l'univers historique**, c'est-à-dire la part des sociétés de l'époque présentes dans la base. Des historiques peuvent
+  être importés avec `scanner.backtest.import_delisted_prices`.
+* Dividendes, splits et dilutions sont inclus via les cours ajustés et le nombre d'actions publié.
+
+---
+
+## 5. Configuration
+Tout se règle dans `config/config.yaml`, qui est commenté. Les réglages faits dans l'application vont dans
+`config/config.local.yaml`.
+* **Univers** : bourses, capitalisation minimale, nombre maximal de sociétés, tickers internationaux (Euronext,
+  Xetra, Tokyo, Séoul…) et cas d'échecs.
+* **Limites des API** : requêtes par seconde (SEC ≤ 10/s), taille des lots, fréquence de rafraîchissement. Toutes les
+  requêtes sont relancées avec un délai croissant. Une donnée manquante n'arrête jamais l'analyse : l'indicateur est
+  exclu et la couverture baisse.
+* **Thèmes séculaires** : mots-clés et intensité du vent porteur. C'est l'endroit où exprimer vos convictions
+  sectorielles.
+* **Alertes** : e-mail SMTP (mot de passe lu dans la variable `SCANNER_SMTP_PASSWORD`) et/ou webhook (ntfy.sh, Discord,
+  Slack).
+* **IA** : `llm.model` (défaut `claude-opus-5-5`), `llm.effort`.
+
+## 6. Architecture
+```
+stock_scanner/
+├── app.py                    # 8. Interface Streamlit
+├── run_scan.py               # Ligne de commande / automatisation
+├── config/config.yaml        # Paramètres
+├── scanner/
+│   ├── collect/              # 1. Collecte : universe.py, prices.py, sec.py, yahoo.py, http.py (débit, reprises)
+│   ├── cleaning.py           # 2. Nettoyage : faits XBRL → tableaux, devises → USD, cours aberrants
+│   ├── analysis/
+│   │   ├── fundamentals.py   # moteur point-in-time (TTM, bilan, restatements)
+│   │   ├── prices.py         # indicateurs boursiers
+│   │   ├── features.py       # 3-4. Analyse financière et de valorisation (DCF inversé)
+│   │   ├── qualitative.py    # thèmes, diagnostic des baisses, rebond, catalyseurs, risques
+│   │   └── scenarios.py      # scénarios 5/10/15 ans, objectifs x2-x10, taux de base
+│   ├── scoring.py            # 5. Scoring expliqué
+│   ├── detection.py          # 6. Profils A-F et opportunités
+│   ├── backtest.py           # 7. Backtest point-in-time
+│   ├── alerts.py             # 9. Alertes (in-app, e-mail, webhook)
+│   ├── watchlist.py          # 10. Watchlist et conviction
+│   ├── historical.py         # Gagnants vs échecs, ressemblance
+│   ├── llm.py                # Analyse stratégique par IA (optionnelle)
+│   ├── pipeline.py           # Orchestration « un clic »
+│   └── storage.py            # SQLite local (data/scanner.db)
+└── tests/                    # tests unitaires et d'intégration
+```
+
+## 7. Limites à connaître
+* Les comptes des sociétés non américaines sans dépôt SEC viennent de Yahoo et ne couvrent que 4-5 ans : leur
+  historique de valorisation et le backtest sont limités.
+* La part de marché, la dépendance aux clients et les risques réglementaires détaillés n'existent pas dans les données
+  gratuites. L'outil les approche par des indicateurs (rang dans l'industrie, risque sectoriel) et, en option, par
+  l'analyse IA.
+* La classification sectorielle est l'actuelle (léger biais dans le backtest).
+* Yahoo Finance est une source non officielle qui peut limiter ses accès. Le scanner gère les échecs, et il suffit de
+  relancer : seules les données manquantes sont retéléchargées.

@@ -1,0 +1,294 @@
+# =====================================================================
+#  Configuration du scanner « futurs grands gagnants »
+#  Tous les seuils, pondérations et hypothèses sont modifiables ici.
+# =====================================================================
+
+general:
+  db_path: data/scanner.db
+  log_path: data/scanner.log
+  # Identité envoyée à la SEC (obligatoire selon leurs règles d'accès).
+  # Mettez votre nom/e-mail : "Prénom Nom email@domaine.com"
+  sec_user_agent: "StockScanner research-tool contact@example.com"
+
+# ---------------------------------------------------------------------
+# Univers de recherche
+# ---------------------------------------------------------------------
+universe:
+  # Bourses américaines récupérées depuis la SEC (toutes les sociétés cotées
+  # qui déposent des comptes à la SEC, y compris les ADR étrangères).
+  exchanges: [Nasdaq, NYSE, CBOE]
+  include_otc: false
+  # Capitalisation minimale (USD) pour l'analyse complète. 300M = large
+  # univers (~3000 sociétés). Mettre 2e9 pour se concentrer sur les
+  # entreprises déjà établies.
+  min_market_cap: 300000000
+  # Nombre maximal de sociétés (0 = illimité). Utile pour un premier test.
+  max_companies: 0
+  # Toujours inclure S&P 500 et Nasdaq-100 (marqués dans les résultats)
+  include_sp500: true
+  include_nasdaq100: true
+  # Sociétés non américaines (cotées hors US, sans comptes SEC).
+  # Fondamentaux via Yahoo Finance (4-5 ans d'historique seulement).
+  extra_tickers:
+    - SU.PA      # Schneider Electric
+    - AIR.PA     # Airbus
+    - MC.PA      # LVMH
+    - DSY.PA     # Dassault Systèmes
+    - SAF.PA     # Safran
+    - LR.PA      # Legrand
+    - RMS.PA     # Hermès
+    - SIE.DE     # Siemens
+    - IFX.DE     # Infineon
+    - RHM.DE     # Rheinmetall
+    - ENR.DE     # Siemens Energy
+    - ASM.AS     # ASM International
+    - BESI.AS    # BE Semiconductor
+    - PRY.MI     # Prysmian
+    - ABBN.SW    # ABB
+    - 8035.T     # Tokyo Electron
+    - 6857.T     # Advantest
+    - 6861.T     # Keyence
+    - 6146.T     # Disco
+    - 6501.T     # Hitachi
+    - 000660.KS  # SK Hynix
+    - 005930.KS  # Samsung Electronics
+  # Sociétés historiquement « prometteuses » qui ont échoué ou fortement
+  # déçu : incluses pour limiter le biais du survivant.
+  failure_tickers: [INTC, GPRO, PTON, ZM, TDOC, SNAP, BB, NOK, GE, WBA, PLUG, BYND, LCID, FSLY, CHGG, SPCE, NKLA, IRBT, RIVN, PYPL]
+
+# ---------------------------------------------------------------------
+# Collecte de données & limites des API
+# ---------------------------------------------------------------------
+collect:
+  price_batch_size: 80          # tickers par requête Yahoo
+  price_refresh_days: 1         # rafraîchir les prix si plus vieux que N jours
+  fundamentals_refresh_days: 30 # rafraîchir les comptes SEC tous les N jours
+  info_refresh_days: 7          # métadonnées Yahoo (secteur, PER forward...)
+  sec_requests_per_second: 8    # limite SEC = 10/s
+  yahoo_requests_per_second: 3
+  max_retries: 4
+  threads: 4
+
+# ---------------------------------------------------------------------
+# Détection des opportunités (seuils configurables)
+# ---------------------------------------------------------------------
+detection:
+  drawdown_levels: [0.30, 0.50, 0.70]
+  min_global_score: 60          # score global minimal pour être « opportunité »
+  max_risk_score: 70            # au-delà : exclu des opportunités
+  min_data_coverage: 0.55       # part minimale des indicateurs disponibles
+  profiles:
+    A_leader_delaisse:
+      min_drawdown: 0.30
+      min_quality: 60
+      min_moat: 60
+      min_market_cap: 10000000000
+    B_potentiel_sous_estime:
+      min_market_cap: 2000000000
+      min_potential: 65
+      min_quality: 55
+      min_valuation: 45
+      min_theme_tailwind: 0.6
+      min_growth_gap: 0.0       # croissance réalisée/attendue - croissance implicite
+    C_transformation:
+      min_revenue_acceleration: 0.10   # accélération du CA (pts vs CAGR 3 ans précédent)...
+      min_margin_expansion: 0.02       # ...avec marge op. en hausse sur 3 ans
+      min_margin_expansion_alone: 0.10 # ou forte expansion des marges seule (+10 pts)
+      min_theme_tailwind: 0.6
+    D_future_dominante:
+      min_growth: 70
+      min_moat: 60
+      min_gross_margin: 0.50
+      min_revenue_cagr_3y: 0.20
+    E_recuperation:
+      min_drawdown: 0.50
+      min_strength: 55
+      min_quality: 50
+      min_revenue_growth_1y: -0.10
+    F_retournement:             # CA qui réaccélère après plusieurs années de baisse
+      min_revenue_growth_1y: 0.05        # le CA repart
+      max_prior_revenue_cagr_3y: 0.0     # ...après 3 ans de CA en baisse ou stable
+      min_down_years: 2                  # ...ou au moins 2 années de recul sur les 4 précédentes
+      min_op_margin_change_1y: 0.0       # marges qui remontent
+      min_rnd_change_1y: -0.05           # R&D maintenue (pas de coupe > 5 %)
+      min_rnd_change_3y: -0.15
+      min_rnd_intensity: 0.03
+      max_net_debt_ebitda: 2.5           # trésorerie suffisante : dette nette maîtrisée...
+      min_cash_runway_years: 2.0         # ...ou au moins 2 ans d'autonomie
+      min_current_ratio: 1.0
+
+# ---------------------------------------------------------------------
+# Score global (somme des poids = 100). Le risque est soustrait.
+# ---------------------------------------------------------------------
+scoring:
+  weights:
+    quality: 14
+    strength: 10
+    valuation: 15
+    growth: 12
+    potential: 18
+    moat: 10
+    discount: 5
+    catalysts: 8
+    risk: 8                # contribue via (100 - score risque)
+  # Une décote n'est valorisée que si qualité & solidité sont au rendez-vous
+  discount_quality_gate: 60
+  # Note de conviction personnelle (watchlist, 1 à 5) : 3 = neutre.
+  # Score personnalisé = score global + (conviction - 3) x ce nombre de points.
+  conviction_points_per_level: 4
+  structural_decline_penalty: 15
+
+valuation_model:
+  discount_rate: 0.09        # taux d'actualisation (rendement exigé)
+  terminal_fcf_multiple: 18  # multiple de FCF à 10 ans pour la croissance implicite
+  implied_growth_years: 10
+
+# ---------------------------------------------------------------------
+# Scénarios 5/10/15 ans
+# ---------------------------------------------------------------------
+scenarios:
+  horizons: [5, 10, 15]
+  targets: [2, 3, 5, 10]
+  terminal_growth: 0.03
+  max_base_growth: 0.35      # croissance de départ maximale du scénario central
+  pe_floor: 10
+  pe_cap: 35
+  margin_target_from_gross_margin: 0.45  # marge nette « mature » ≈ 45% de la marge brute
+  max_net_margin: 0.40
+  largest_company_multiple: 1.5          # cap de réalisme : 1,5x la plus grosse capi actuelle
+
+# ---------------------------------------------------------------------
+# Thèmes séculaires (vent porteur 0-1). Détectés par mots-clés dans la
+# description de l'activité et le secteur. Ajustez selon vos convictions.
+# ---------------------------------------------------------------------
+themes:
+  ia_calcul_accelere:
+    tailwind: 1.0
+    keywords: [artificial intelligence, " ai ", machine learning, accelerated computing, gpu, inference, generative ai, large language]
+  semiconducteurs:
+    tailwind: 0.85
+    keywords: [semiconductor, chips, wafer, lithography, foundry, memory, integrated circuit, analog, eda software]
+  centres_de_donnees:
+    tailwind: 0.9
+    keywords: [data center, datacenter, hyperscale, networking, optical, interconnect, server, colocation, liquid cooling]
+  electrification_reseau:
+    tailwind: 0.85
+    keywords: [power grid, electrical equipment, transmission, transformer, electrification, power generation, switchgear, utility-scale, turbine]
+  nucleaire_energie:
+    tailwind: 0.75
+    keywords: [nuclear, uranium, small modular reactor, natural gas, power producer, independent power]
+  robotique_automatisation:
+    tailwind: 0.8
+    keywords: [robot, automation, autonomous, motion control, machine vision, drones, industrial software]
+  cybersecurite:
+    tailwind: 0.8
+    keywords: [cybersecurity, security platform, identity, threat, firewall, zero trust, endpoint protection]
+  cloud_logiciel:
+    tailwind: 0.7
+    keywords: [cloud, software-as-a-service, saas, subscription software, platform, database, observability]
+  sante_innovation:
+    tailwind: 0.7
+    keywords: [obesity, glp-1, gene therapy, gene editing, crispr, oncology, robotic surgery, diagnostics, medical device]
+  espace_defense:
+    tailwind: 0.7
+    keywords: [space, satellite, launch, defense, missile, aerospace]
+  quantique:
+    tailwind: 0.6
+    keywords: [quantum]
+  stockage_batteries:
+    tailwind: 0.6
+    keywords: [battery, energy storage, lithium, charging]
+  paiements_fintech:
+    tailwind: 0.55
+    keywords: [payments, fintech, digital wallet, payment processing, brokerage platform]
+
+# Secteurs cycliques (aide au diagnostic d'une baisse)
+cyclical_sectors: [Energy, Basic Materials, Industrials, Consumer Cyclical, Real Estate]
+cyclical_industries_keywords: [semiconductor, auto, steel, chemical, oil, gas, mining, airline, homebuild, memory, shipping]
+# Risque réglementaire de base par secteur (0-1)
+regulatory_risk_by_sector:
+  Healthcare: 0.6
+  Utilities: 0.6
+  Financial Services: 0.5
+  Communication Services: 0.5
+  Energy: 0.5
+  Technology: 0.35
+  Consumer Defensive: 0.3
+  Industrials: 0.3
+  Consumer Cyclical: 0.3
+  Basic Materials: 0.4
+  Real Estate: 0.4
+
+# ---------------------------------------------------------------------
+# Backtesting
+# ---------------------------------------------------------------------
+backtest:
+  start_year: 2012
+  end_year: 2025
+  rebalance: annual          # annual | semiannual
+  rebalance_month: 4         # avril : la plupart des 10-K annuels sont publiés
+  top_n: 20
+  min_market_cap: 1000000000
+  filing_lag_days: 0         # délai supplémentaire après date de dépôt SEC
+  delisting_rule: conservative  # baisse forte avant radiation => -100 %
+  # Sociétés dont on veut connaître le rang à chaque date de sélection
+  track_tickers: [AMD, NVDA]
+  track_years: [2015, 2017]
+  benchmarks:
+    Nasdaq-100: QQQ
+    S&P 500: SPY
+    MSCI World: "^990100-USD-STRD"
+
+# Études historiques : gagnants avant leur forte hausse / échecs
+historical_study:
+  winners:
+    NVDA: ["2014-06-30", "2015-06-30", "2016-03-31"]
+    AMD: ["2016-06-30"]
+    AVGO: ["2013-06-30"]
+    NFLX: ["2012-12-31"]
+    MSFT: ["2013-06-30"]
+    AAPL: ["2010-06-30"]
+    AMZN: ["2014-12-31"]
+    ASML: ["2013-12-31"]
+    ANET: ["2016-06-30"]
+    SMCI: ["2022-06-30"]
+    ENPH: ["2018-06-30"]
+    TSLA: ["2019-06-30"]
+  failures:
+    INTC: ["2020-06-30"]
+    GPRO: ["2014-12-31"]
+    PTON: ["2021-01-31"]
+    ZM: ["2020-10-31"]
+    TDOC: ["2021-02-28"]
+    BB: ["2011-01-31"]
+    GE: ["2016-12-31"]
+    WBA: ["2015-06-30"]
+    PLUG: ["2021-01-31"]
+    BYND: ["2019-09-30"]
+    PYPL: ["2021-07-31"]
+    IBM: ["2012-12-31"]
+
+# ---------------------------------------------------------------------
+# Alertes
+# ---------------------------------------------------------------------
+alerts:
+  score_change_threshold: 10
+  new_opportunity: true
+  watchlist_drawdown_levels: [0.3, 0.5]
+  email:
+    enabled: false
+    smtp_host: smtp.gmail.com
+    smtp_port: 587
+    username: ""
+    password_env: SCANNER_SMTP_PASSWORD   # mot de passe lu dans cette variable d'environnement
+    to: ""
+  webhook:
+    enabled: false
+    url: ""          # ex. https://ntfy.sh/mon-sujet-secret  ou webhook Discord/Slack
+
+# Analyse qualitative optionnelle par IA (Claude). Nécessite ANTHROPIC_API_KEY.
+llm:
+  enabled: true
+  model: claude-opus-5-5
+  effort: medium
+  max_tokens: 16000
