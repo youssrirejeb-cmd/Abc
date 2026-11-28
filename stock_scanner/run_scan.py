@@ -171,7 +171,7 @@ def cmd_simulate(a, cfg):
 def _strategy_rules(cfg):
     st = cfg["strategy"]
     return {"min_market_cap": st["min_market_cap"], "trend": st["trend"], "max_per_sector": st["max_per_sector"],
-            "top_n": st["top_n"]}
+            "top_n": st["top_n"], "rank": st.get("rank", "score"), "filter": st.get("filter", "aucun")}
 
 
 def cmd_strategy(a, cfg):
@@ -251,10 +251,66 @@ def cmd_satellites(a, cfg):
     df["market_cap"] = (df["market_cap"] / 1e9).round(0)
     df["drawdown"] = (df["drawdown"] * 100).round(0)
     print(f"\nSélection satellites ({len(df)} sociétés, {amt:.0f} {st['currency']} à parts égales) — "
-          f"règles : tendance {st['trend']}, max {st['max_per_sector']} par secteur, >= {st['min_market_cap'] / 1e9:.0f} Md$, "
+          f"règles : classement {st.get('rank', 'score')}, filtre {st.get('filter', 'aucun')}, tendance {st['trend']}, "
+          f"max {st['max_per_sector']} par secteur, >= {st['min_market_cap'] / 1e9:.0f} Md$, "
           + ("hors Nasdaq-100" if st.get("exclude_nasdaq100_today", True) else "Nasdaq-100 inclus"))
     print(df[["ticker", "name", "sector", "score", "profiles", "market_cap", "drawdown", "risk_level", "montant"]]
           .to_string(index=False))
+
+
+def cmd_grid(a, cfg):
+    """Teste des milliers de configurations et résume ce qui marche vraiment."""
+    import pandas as pd
+    from scanner import gridsearch as G
+    if a.report_only:
+        df = pd.read_csv(resolve_path("data/grid_results.csv"))
+    else:
+        df = G.run(workers=a.workers, progress=lambda i, n, m: print(f"  [{i}/{n}] {m}", flush=True))
+    print_grid_report(df)
+
+
+def print_grid_report(df):
+    import json
+    import pandas as pd
+    pd.set_option("display.width", 220)
+    bench = json.load(open(resolve_path("data/grid_benchmarks.json")))
+    pct = lambda v: "n.d." if v is None or pd.isna(v) else f"{v * 100:.1f} %"  # noqa: E731
+    print(f"\n{len(df)} configurations testées.")
+    print("Référence Nasdaq-100 (rendement annuel, mêmes versements) : "
+          + ", ".join(f"{k} {pct(bench['Nasdaq-100|' + k])}" for k in ("apprentissage", "verification", "complet_avril",
+                                                                         "complet_octobre")))
+    for k, lab in (("apprentissage", "2012-2018"), ("verification", "2019-2026"), ("complet_avril", "complet avril"),
+                   ("complet_octobre", "complet octobre")):
+        print(f"  battent le Nasdaq sur {lab:16s}: {(df[f'ecart_{k}'] > 0).mean() * 100:5.1f} % des configurations")
+    print(f"  battent le Nasdaq sur LES 3 tests (robustes) : {(df['robustesse'] > 0).mean() * 100:.1f} %")
+    print("\nEffet de chaque paramètre (rendement annuel médian : complet avril | vérification 2019-2026 | % robustes) :")
+    labels = {"min_cap": "capitalisation min", "top": "nombre de sociétés", "rank": "critère de classement",
+              "filter": "filtre", "trend": "tendance", "max_sec": "max par secteur", "excl": "exclusions",
+              "hold": "détention"}
+    main = df[(df["max_sec"] == 0) & (df["excl"] == "aucun") & (df["hold"] == "toujours")]
+    for col, lab in labels.items():
+        base = main if col not in ("max_sec", "excl", "hold") else df
+        g = base.groupby(col).agg(av=("tri_complet_avril", "median"), ve=("tri_verification", "median"),
+                                  rob=("robustesse", lambda s: (s > 0).mean()), n=("robustesse", "size"))
+        print(f"  {lab} :")
+        for idx, r in g.iterrows():
+            name = f"{idx / 1e9:.0f} Md$" if col == "min_cap" else idx
+            print(f"     {str(name):14s} {pct(r.av):>8s} | {pct(r.ve):>8s} | {r.rob * 100:5.1f} %  (n={r.n})")
+    best_learn = df.sort_values("tri_apprentissage", ascending=False).iloc[0]
+    print("\nCHOIX HONNÊTE : meilleure configuration sur 2012-2018 uniquement, puis vérifiée sur 2019-2026 :")
+    print(f"  {_cfg_label(best_learn)} -> apprentissage {pct(best_learn.tri_apprentissage)}, "
+          f"vérification {pct(best_learn.tri_verification)} (Nasdaq {pct(bench['Nasdaq-100|verification'])})")
+    print("\nLes 15 configurations les plus ROBUSTES (le moins bon de leurs 3 tests vs Nasdaq) :")
+    for r in df.sort_values("robustesse", ascending=False).head(15).itertuples():
+        print(f"  {_cfg_label(r)}\n      2012-18 {pct(r.tri_apprentissage)} | 2019-26 {pct(r.tri_verification)} | "
+              f"avril {pct(r.tri_complet_avril)} | octobre {pct(r.tri_complet_octobre)} | sans {r.meilleure_ligne} "
+              f"{pct(getattr(r, 'tri_sans_meilleure_ligne', None))}")
+
+
+def _cfg_label(r):
+    g = r if isinstance(r, dict) else (r._asdict() if hasattr(r, "_asdict") else r.to_dict())
+    return (f"≥{g['min_cap'] / 1e9:.0f} Md$, top {g['top']}, classement {g['rank']}, filtre {g['filter']}, "
+            f"tendance {g['trend']}, max/secteur {g['max_sec'] or '-'}, exclusion {g['excl']}, détention {g['hold']}")
 
 
 def cmd_schedule(a, cfg):
@@ -314,6 +370,9 @@ def main():
     sg = sub.add_parser("strategy", help="valide la stratégie satellites et enregistre les règles retenues")
     sg.add_argument("--amount", type=float)
     sg.add_argument("--top", type=int)
+    gr = sub.add_parser("grid", help="teste des milliers de configurations de la stratégie")
+    gr.add_argument("--workers", type=int, default=4)
+    gr.add_argument("--report-only", action="store_true")
     sat = sub.add_parser("satellites", help="sélection du jour selon la stratégie satellites")
     sat.add_argument("--amount", type=float)
     sm = sub.add_parser("simulate", help="X € par an sur les N premiers du scanner, conservés jusqu'à aujourd'hui")
@@ -336,7 +395,7 @@ def main():
     cfg = load_config(a.config)
     setup_logging(resolve_path(cfg["general"]["log_path"]))
     {"full": cmd_full, "analyze": cmd_analyze, "top": cmd_top, "backtest": cmd_backtest, "rank": cmd_rank,
-     "study": cmd_study, "simulate": cmd_simulate, "strategy": cmd_strategy, "satellites": cmd_satellites, "schedule": cmd_schedule, "watch": cmd_watch}[a.cmd](a, cfg)
+     "study": cmd_study, "simulate": cmd_simulate, "strategy": cmd_strategy, "grid": cmd_grid, "satellites": cmd_satellites, "schedule": cmd_schedule, "watch": cmd_watch}[a.cmd](a, cfg)
 
 
 if __name__ == "__main__":

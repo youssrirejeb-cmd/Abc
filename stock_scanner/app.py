@@ -155,7 +155,8 @@ def page_dashboard():
 
     st.subheader("🛰 Sélection satellites du jour (stratégie validée)")
     stc = C["strategy"]
-    st.caption(f"Sociétés ≥ {stc['min_market_cap'] / 1e9:.0f} Md$, filtre de tendance « {stc['trend']} », "
+    st.caption(f"Sociétés ≥ {stc['min_market_cap'] / 1e9:.0f} Md$, classement « {stc.get('rank', 'score')} », "
+               f"filtre « {stc.get('filter', 'aucun')} », tendance « {stc['trend']} », "
                f"max {stc['max_per_sector']} par secteur, pas de déclin structurel"
                + (", hors Nasdaq-100 (déjà dans ton ETF)" if stc.get("exclude_nasdaq100_today", True) else "")
                + ". Ta note de conviction (watchlist) est prise en compte dans le classement.")
@@ -163,7 +164,8 @@ def page_dashboard():
         from scanner import strategy as S
         from scanner.pipeline import make_context
         rules = {"min_market_cap": stc["min_market_cap"], "trend": stc["trend"],
-                 "max_per_sector": stc["max_per_sector"], "top_n": stc["top_n"]}
+                 "max_per_sector": stc["max_per_sector"], "top_n": stc["top_n"],
+                 "rank": stc.get("rank", "score"), "filter": stc.get("filter", "aucun")}
         sel = S.todays_selection(make_context(C), rules, stc.get("exclude_nasdaq100_today", True), run_id)
         if not sel.empty:
             amt = st.number_input("Montant à investir", 500, 1_000_000, int(stc["amount"]), step=500, key="sat_amt")

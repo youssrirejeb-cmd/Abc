@@ -1,0 +1,298 @@
+general:
+  db_path: data/scanner.db
+  log_path: data/scanner.log
+  sec_user_agent: StockScanner research-tool contact@example.com
+universe:
+  exchanges:
+  - Nasdaq
+  - NYSE
+  - CBOE
+  include_otc: false
+  min_market_cap: 300000000
+  max_companies: 0
+  include_sp500: true
+  include_nasdaq100: true
+  extra_tickers:
+  - SU.PA
+  - AIR.PA
+  - MC.PA
+  - DSY.PA
+  - SAF.PA
+  - LR.PA
+  - RMS.PA
+  - SIE.DE
+  - IFX.DE
+  - RHM.DE
+  - ENR.DE
+  - ASM.AS
+  - BESI.AS
+  - PRY.MI
+  - ABBN.SW
+  - 8035.T
+  - 6857.T
+  - 6861.T
+  - 6146.T
+  - 6501.T
+  - 000660.KS
+  - 005930.KS
+  failure_tickers:
+  - INTC
+  - GPRO
+  - PTON
+  - ZM
+  - TDOC
+  - SNAP
+  - BB
+  - NOK
+  - GE
+  - WBA
+  - PLUG
+  - BYND
+  - LCID
+  - FSLY
+  - CHGG
+  - SPCE
+  - NKLA
+  - IRBT
+  - RIVN
+  - PYPL
+collect:
+  price_batch_size: 80
+  price_refresh_days: 1
+  fundamentals_refresh_days: 30
+  info_refresh_days: 7
+  sec_requests_per_second: 8
+  yahoo_requests_per_second: 3
+  max_retries: 4
+  threads: 4
+detection:
+  drawdown_levels:
+  - 0.3
+  - 0.5
+  - 0.7
+  min_global_score: 65
+  max_risk_score: 70
+  min_data_coverage: 0.55
+  profiles:
+    A_leader_delaisse:
+      min_drawdown: 0.3
+      min_quality: 60
+      min_moat: 60
+      min_market_cap: 10000000000
+    B_potentiel_sous_estime:
+      min_market_cap: 2000000000
+      min_potential: 65
+      min_quality: 55
+      min_valuation: 45
+      min_theme_tailwind: 0.6
+      min_growth_gap: 0.0
+    C_transformation:
+      min_revenue_acceleration: 0.1
+      min_margin_expansion: 0.02
+      min_margin_expansion_alone: 0.1
+      min_theme_tailwind: 0.6
+    D_future_dominante:
+      min_growth: 70
+      min_moat: 60
+      min_gross_margin: 0.5
+      min_revenue_cagr_3y: 0.2
+    E_recuperation:
+      min_drawdown: 0.5
+      min_strength: 55
+      min_quality: 55
+      min_valuation: 50
+      min_revenue_growth_1y: -0.1
+    F_retournement:
+      min_revenue_growth_1y: 0.05
+      max_prior_revenue_cagr_3y: 0.0
+      min_down_years: 2
+      min_op_margin_change_1y: 0.0
+      min_rnd_change_1y: -0.05
+      min_rnd_change_3y: -0.15
+      rnd_regrowth_1y: 0.05
+      min_rnd_intensity: 0.03
+      max_net_debt_ebitda: 2.5
+      min_cash_runway_years: 2.0
+      min_current_ratio: 1.0
+scoring:
+  weights:
+    quality: 14
+    strength: 10
+    valuation: 15
+    growth: 12
+    potential: 18
+    moat: 10
+    discount: 5
+    catalysts: 8
+    risk: 8
+  discount_quality_gate: 60
+  conviction_points_per_level: 4
+  structural_decline_penalty: 15
+  country_risk_penalty: 10
+valuation_model:
+  discount_rate: 0.09
+  terminal_fcf_multiple: 18
+  implied_growth_years: 10
+scenarios:
+  horizons:
+  - 5
+  - 10
+  - 15
+  targets:
+  - 2
+  - 3
+  - 5
+  - 10
+  terminal_growth: 0.03
+  max_base_growth: 0.35
+  pe_floor: 10
+  pe_cap: 35
+  margin_target_from_gross_margin: 0.45
+  max_net_margin: 0.4
+  largest_company_multiple: 1.5
+themes: {}
+cyclical_sectors:
+- Energy
+- Basic Materials
+- Industrials
+- Consumer Cyclical
+- Real Estate
+cyclical_industries_keywords:
+- semiconductor
+- auto
+- steel
+- chemical
+- oil
+- gas
+- mining
+- airline
+- homebuild
+- memory
+- shipping
+financial_sectors:
+- Financial Services
+regulatory_risk_by_country:
+  China: 0.75
+  Hong Kong: 0.65
+  Macau: 0.65
+  Russia: 0.9
+  Kazakhstan: 0.6
+  Turkey: 0.6
+  Argentina: 0.6
+  Brazil: 0.5
+  Mexico: 0.45
+  Greece: 0.45
+regulatory_risk_by_sector:
+  Healthcare: 0.6
+  Utilities: 0.6
+  Financial Services: 0.5
+  Communication Services: 0.5
+  Energy: 0.5
+  Technology: 0.35
+  Consumer Defensive: 0.3
+  Industrials: 0.3
+  Consumer Cyclical: 0.3
+  Basic Materials: 0.4
+  Real Estate: 0.4
+backtest:
+  start_year: 2012
+  end_year: 2025
+  rebalance: annual
+  rebalance_month: 4
+  top_n: 20
+  min_market_cap: 1000000000
+  filing_lag_days: 0
+  delisting_rule: conservative
+  track_tickers:
+  - AMD
+  - NVDA
+  track_years:
+  - 2015
+  - 2017
+  benchmarks:
+    Nasdaq-100: QQQ
+    S&P 500: SPY
+    MSCI World: ^990100-USD-STRD
+strategy:
+  amount: 5000
+  currency: EUR
+  top_n: 10
+  min_market_cap: 10000000000
+  trend: none
+  max_per_sector: 0
+  sell_on_structural_decline: false
+  exclude_nasdaq100_today: true
+historical_study:
+  winners:
+    NVDA:
+    - '2014-06-30'
+    - '2015-06-30'
+    - '2016-03-31'
+    AMD:
+    - '2016-06-30'
+    AVGO:
+    - '2013-06-30'
+    NFLX:
+    - '2012-12-31'
+    MSFT:
+    - '2013-06-30'
+    AAPL:
+    - '2010-06-30'
+    AMZN:
+    - '2014-12-31'
+    ASML:
+    - '2013-12-31'
+    ANET:
+    - '2016-06-30'
+    SMCI:
+    - '2022-06-30'
+    ENPH:
+    - '2018-06-30'
+    TSLA:
+    - '2019-06-30'
+  failures:
+    INTC:
+    - '2020-06-30'
+    GPRO:
+    - '2014-12-31'
+    PTON:
+    - '2021-01-31'
+    ZM:
+    - '2020-10-31'
+    TDOC:
+    - '2021-02-28'
+    BB:
+    - '2011-01-31'
+    GE:
+    - '2016-12-31'
+    WBA:
+    - '2015-06-30'
+    PLUG:
+    - '2021-01-31'
+    BYND:
+    - '2019-09-30'
+    PYPL:
+    - '2021-07-31'
+    IBM:
+    - '2012-12-31'
+alerts:
+  score_change_threshold: 10
+  new_opportunity: true
+  watchlist_drawdown_levels:
+  - 0.3
+  - 0.5
+  email:
+    enabled: false
+    smtp_host: smtp.gmail.com
+    smtp_port: 587
+    username: ''
+    password_env: SCANNER_SMTP_PASSWORD
+    to: ''
+  webhook:
+    enabled: false
+    url: ''
+llm:
+  enabled: true
+  model: claude-opus-5-5
+  effort: medium
+  max_tokens: 16000

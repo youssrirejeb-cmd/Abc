@@ -268,6 +268,12 @@ strategy:
   currency: EUR
   top_n: 10
   min_market_cap: 10000000000   # « très connue » : >= 10 Md$ à la date d'achat
+  # Test massif (4 820 configurations, nov. 2026) : le classement par « potentiel », limité aux sociétés
+  # ayant un profil (A-F), est le plus robuste. ATTENTION : cet avantage vient surtout des thèmes
+  # séculaires (IA, semi-conducteurs...) ; sans eux, la stratégie fait à peu près comme le Nasdaq-100.
+  rank: potentiel            # score | potentiel | valorisation | qualite | croissance | avantage_conc | retournement
+  filter: un_profil          # aucun | opportunites | un_profil | A | B | C | D | E | F
+  theme_source: industry     # industry = comme dans les tests (libellé d'industrie) | summary = description complète
   # Validation (nov. 2026) : aucun filtre de tendance ni plafond par secteur n'a amélioré le résultat
   # sur 2019-2026 ; la règle de vente n'a rien changé. Version simple retenue par défaut.
   trend: none                # none | no_freefall | sma200 | mom

@@ -292,6 +292,20 @@ Ce que ça montre : les filtres de tendance et le plafond par secteur, choisis s
 ensuite. La règle de vente sur déclin structurel n'a rien changé (26 ventes, effet nul). La version simple est donc
 retenue par défaut. Sans Nvidia, la stratégie fait un peu moins bien que le Nasdaq-100.
 
+**Test massif** (`python run_scan.py grid`) : 4 820 configurations. Paramètres testés : capitalisation (1 à 50 Md$),
+nombre de sociétés (5 à 30), 9 critères de classement, filtres de profil, 4 filtres de tendance, plafond par secteur,
+exclusion du secteur financier ou de la Chine, durée de détention. Chaque configuration est jugée sur 2012-2018, sur
+2019-2026 et avec un départ en octobre, toujours contre le Nasdaq-100 avec les mêmes versements.
+* 16 % seulement des configurations battent le Nasdaq sur les trois tests.
+* Le classement par **potentiel** est nettement le plus robuste (22 % de configurations robustes, contre 1 à 5 % pour
+  les autres critères), surtout avec des sociétés de 5 à 10 Md$ et plus.
+* Sans effet : l'exclusion de la Chine ou du secteur financier, la vente sur déclin structurel.
+* Effet négatif : le plafond par secteur, la revente au bout de 5 ans, les filtres de tendance.
+* **Biais important** : le score de potentiel inclut les thèmes séculaires (IA, semi-conducteurs…), définis en 2026.
+  Une fois ces thèmes neutralisés, le classement par potentiel ne fait plus qu'environ 18 %/an, à peu près comme le
+  Nasdaq-100 (19 %). L'avantage de la stratégie dépend donc surtout de **bien choisir les thèmes d'avenir** : c'est le
+  paramètre où ta conviction compte (section `themes` de config.yaml).
+
 **Ce qu'il faut en retenir** : utilisé comme stratégie mécanique (acheter les 20 premiers à poids égal), le scanner
 **n'a pas battu les indices** sur cette période dominée par quelques méga-capitalisations. Il trouve des
 multiplicateurs (x5, x10), mais la sélection aveugle en contient trop peu. C'est un **outil de présélection et

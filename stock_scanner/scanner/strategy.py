@@ -102,7 +102,9 @@ def _compute_date(args) -> tuple[str, list]:
                      "profiles": ",".join(p["code"] for p in s["profiles"]), "opportunity": bool(s["opportunity"]),
                      "structural": bool(analyses[t]["diagnosis"].get("is_structural")),
                      "diagnosis": analyses[t]["diagnosis"].get("label"), "sector": ft.get("sector"),
-                     "market_cap": ft.get("market_cap"), "risk": s["score"]["subscores"].get("risk"), **trend.get(t, {})})
+                     "market_cap": ft.get("market_cap"), "risk": s["score"]["subscores"].get("risk"),
+                     "country": ft.get("country"), "dd_ath": ft.get("dd_ath"),
+                     **{f"s_{k}": v for k, v in s["score"]["subscores"].items()}, **trend.get(t, {})})
     return d_str, rows
 
 
@@ -112,8 +114,9 @@ def strategy_dates(months=(4, 10), start=2012, end=None) -> list[str]:
     return [f"{y}-{m:02d}-01" for y in range(start, end + 1) for m in months if f"{y}-{m:02d}-01" < today]
 
 
-def precompute(dates: list[str], min_cap: float = 1e9, workers: int = 4, force: bool = False, progress=None) -> dict:
-    cdir = resolve_path(CACHE_DIR)
+def precompute(dates: list[str], min_cap: float = 1e9, workers: int = 4, force: bool = False, progress=None,
+               cache_dir: str = CACHE_DIR, cfg_path: str | None = None) -> dict:
+    cdir = resolve_path(cache_dir)
     cdir.mkdir(parents=True, exist_ok=True)
     out, todo = {}, []
     for d in dates:
@@ -123,7 +126,7 @@ def precompute(dates: list[str], min_cap: float = 1e9, workers: int = 4, force: 
         else:
             todo.append(d)
     if todo:
-        cfg_path = load_config()["_path"]
+        cfg_path = cfg_path or load_config()["_path"]
         with ProcessPoolExecutor(max_workers=workers) as ex:
             for i, (d, rows) in enumerate(ex.map(_compute_date, [(d, min_cap, cfg_path) for d in todo])):
                 (cdir / f"{d}.json").write_text(json.dumps(rows))
@@ -138,9 +141,17 @@ def select(rows: list[dict], rules: dict, exclude: set[str] | None = None) -> li
     exclude = exclude or set()
     cands = [r for r in rows if r["market_cap"] and r["market_cap"] >= rules["min_market_cap"]
              and r["ticker"] not in exclude and not r["structural"] and passes_trend(r, rules["trend"])]
-    if rules.get("require_profile"):
+    filt = rules.get("filter", "aucun")
+    if rules.get("require_profile") or filt == "un_profil":
         cands = [r for r in cands if r["profiles"]]
-    cands.sort(key=lambda r: r["score"], reverse=True)
+    elif filt == "opportunites":
+        cands = [r for r in cands if r.get("opportunity")]
+    elif len(filt) == 1:
+        cands = [r for r in cands if filt in (r.get("profiles") or "").split(",")]
+    from .gridsearch import RANKS
+    key = RANKS.get(rules.get("rank", "score"), RANKS["score"])
+    cands = [r for r in cands if key(r) is not None]
+    cands.sort(key=key, reverse=True)
     picks, per_sector = [], {}
     for r in cands:
         sec = r["sector"] or "n.d."
@@ -304,21 +315,39 @@ def todays_selection(ctx, rules: dict, exclude_indices: bool = True, run_id: int
     df = ctx.store.scores_df(run_id)
     if df.empty:
         return df
+    from .analysis.qualitative import detect_themes
+    from .scoring import score_company
+    same_as_test = ctx.cfg.get("strategy", {}).get("theme_source", "industry") == "industry"
     rows = []
     for r in df.to_dict("records"):
         det = ctx.store.score_details(r["ticker"], run_id) or {}
+        if same_as_test and det.get("features"):
+            # Même méthode que les tests historiques : thèmes détectés sur le seul libellé d'industrie
+            ft = dict(det["features"])
+            ft["theme_tailwind"] = detect_themes(None, ft.get("industry"), ft.get("sector"), ctx.cfg.get("themes"))["tailwind"]
+            sc = score_company(ft, ctx.cfg)
+            det = dict(det, score=sc)
+            r = dict(r, global_score=sc["global"])
         px = ctx.prices(r["ticker"])
         tr = trend_metrics(px, np.datetime64(date.today().isoformat())) if px is not None else {}
         rows.append({"ticker": r["ticker"], "name": r["name"], "sector": r["sector"], "score": r["global_score"],
                      "personal_score": r["personal_score"], "profiles": r["profiles"] or "",
                      "structural": bool((det.get("diagnosis") or {}).get("is_structural")),
                      "market_cap": r["market_cap"], "in_ndx": r["in_ndx"], "in_sp500": r["in_sp500"],
-                     "risk_level": r["risk_level"], "drawdown": r["drawdown"], **tr})
+                     "risk_level": r["risk_level"], "drawdown": r["drawdown"], "opportunity": bool(r["is_opportunity"]),
+                     "turnaround": r.get("turnaround"), "risk": r.get("risk"),
+                     **{f"s_{k}": v for k, v in ((det.get("score") or {}).get("subscores") or {}).items()}, **tr})
     excl = {x["ticker"] for x in rows if x["in_ndx"] == 1} if exclude_indices else set()
     # la note de conviction (score personnalisé) sert de critère de tri si elle existe
+    # la note de conviction (watchlist) ajuste le critère de classement : ±N points par niveau
+    pts = ctx.cfg["scoring"].get("conviction_points_per_level", 4)
+    conv = {r["ticker"]: r["conviction"] for r in ctx.store.query("SELECT ticker, conviction FROM watchlist")}
+    key = {"score": "score", "potentiel": "s_potential", "valorisation": "s_valuation", "qualite": "s_quality",
+           "croissance": "s_growth", "avantage_conc": "s_moat", "retournement": "turnaround"}.get(rules.get("rank", "score"))
     for x in rows:
-        if x["personal_score"] is not None and not (isinstance(x["personal_score"], float) and math.isnan(x["personal_score"])):
-            x["score"] = x["personal_score"]
+        c = conv.get(x["ticker"])
+        if c and key and x.get(key) is not None:
+            x[key] = x[key] + (int(c) - 3) * pts
     picks = select(rows, rules, excl)
     by = {x["ticker"]: x for x in rows}
     return pd.DataFrame([by[t] for t in picks])
