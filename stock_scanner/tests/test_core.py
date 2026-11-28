@@ -285,3 +285,14 @@ def test_money_weighted_rate():
     lines = pd.DataFrame([{"date_achat": "2020-11-28", "investi": 1000.0, "valeur_aujourdhui": 2000.0}])
     r = money_weighted_rate(lines, np.datetime64("2026-11-28"))
     assert r == pytest.approx(2 ** (1 / 6) - 1, abs=0.002)
+
+
+def test_recent_price_gap_is_not_delisting():
+    from datetime import date as _d
+    from scanner.backtest import holding_return
+    end = pd.Timestamp(_d.today()) - pd.Timedelta(days=9)
+    px = make_prices((end - pd.Timedelta(days=200)).date().isoformat(), end.date().isoformat(),
+                     f=lambda i, n: 100.0 if i < n - 60 else 40.0)
+    r, status = holding_return(px, np.datetime64((end - pd.Timedelta(days=150)).date().isoformat()),
+                               np.datetime64(_d.today().isoformat()))
+    assert status == "last_price" and r == pytest.approx(-0.6)

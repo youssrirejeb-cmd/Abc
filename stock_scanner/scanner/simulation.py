@@ -21,10 +21,11 @@ from .backtest import holding_return, load_backtest
 from .pipeline import Context
 
 
-def _fx_usd_per_eur(ctx: Context, d) -> float | None:
-    """Dollars pour 1 euro à la date d (série EURUSD de Yahoo)."""
-    r = ctx.fx.rate("EUR", str(d)[:10])
-    return r
+def _fx_usd_per(ctx: Context, cur: str, d) -> float | None:
+    """Dollars pour 1 unité de la devise `cur` (EUR, GBP…) à la date d."""
+    if cur == "USD":
+        return 1.0
+    return ctx.fx.rate(cur, str(d)[:10])
 
 
 def simulate(ctx: Context, backtest_id: int, amount: float = 1000.0, top_n: int = 10, start_year: int | None = None,
@@ -36,6 +37,7 @@ def simulate(ctx: Context, backtest_id: int, amount: float = 1000.0, top_n: int 
     if picks.empty:
         raise ValueError("Ce backtest ne contient aucune sélection")
     picks["year"] = picks["date"].str[:4].astype(int)
+    picks["periode"] = picks["date"].str[:7]
     if start_year:
         picks = picks[picks["year"] >= start_year]
     if end_year:
@@ -43,7 +45,7 @@ def simulate(ctx: Context, backtest_id: int, amount: float = 1000.0, top_n: int 
     # les N premiers de chaque date, dans l'ordre de sélection du scanner
     picks = picks.sort_values(["date", "rang"]).groupby("date", group_keys=False).head(top_n)
     today = np.datetime64(date.today().isoformat())
-    fx_today = _fx_usd_per_eur(ctx, today) if currency == "EUR" else 1.0
+    fx_today = _fx_usd_per(ctx, currency, today)
     names = ctx.store.companies_df(active_only=False).set_index("ticker")["name"].to_dict()
 
     rows = []
@@ -57,12 +59,10 @@ def simulate(ctx: Context, backtest_id: int, amount: float = 1000.0, top_n: int 
         r, status = holding_return(px, d0, today)
         if r is None:
             continue
-        fx_factor = 1.0
-        if currency == "EUR":
-            fx0 = _fx_usd_per_eur(ctx, d0)
-            fx_factor = (fx0 / fx_today) if (fx0 and fx_today) else 1.0
+        fx0 = _fx_usd_per(ctx, currency, d0)
+        fx_factor = (fx0 / fx_today) if (fx0 and fx_today) else 1.0
         mult = (1 + r) * fx_factor
-        rows.append({"annee": int(p["year"]), "date_achat": p["date"], "rang": int(p["rang"]), "ticker": p["ticker"],
+        rows.append({"annee": int(p["year"]), "periode": p["periode"], "date_achat": p["date"], "rang": int(p["rang"]), "ticker": p["ticker"],
                      "nom": names.get(p["ticker"]), "investi": invest, "valeur_aujourdhui": invest * mult,
                      "multiple": mult, "statut": status, "profils": p.get("profils")})
     lines = pd.DataFrame(rows)
@@ -79,10 +79,8 @@ def simulate(ctx: Context, backtest_id: int, amount: float = 1000.0, top_n: int 
             r, _ = holding_return(bpx, np.datetime64(d), today)
             if r is None:
                 continue
-            fx_factor = 1.0
-            if currency == "EUR":
-                fx0 = _fx_usd_per_eur(ctx, np.datetime64(d))
-                fx_factor = (fx0 / fx_today) if (fx0 and fx_today) else 1.0
+            fx0 = _fx_usd_per(ctx, currency, np.datetime64(d))
+            fx_factor = (fx0 / fx_today) if (fx0 and fx_today) else 1.0
             v = amount * (1 + r) * fx_factor
             tot_inv += amount
             tot_val += v

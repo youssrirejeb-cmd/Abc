@@ -42,6 +42,14 @@ log = logging.getLogger("scanner.backtest")
 
 
 def rebalance_dates(bcfg: dict) -> list[np.datetime64]:
+    today = np.datetime64(date.today().isoformat())
+    if bcfg.get("dates"):  # dates explicites (ex. mensuelles)
+        return sorted(np.datetime64(str(d)[:10]) for d in bcfg["dates"] if np.datetime64(str(d)[:10]) < today)
+    if bcfg.get("rebalance") == "monthly":
+        out = [np.datetime64(f"{y}-{m:02d}-01") for y in range(int(bcfg.get("start_year", 2012)),
+                                                               int(bcfg.get("end_year", date.today().year)) + 1)
+               for m in range(1, 13)]
+        return [d for d in out if d < today]
     out = []
     m = int(bcfg.get("rebalance_month", 4))
     end = min(int(bcfg.get("end_year", date.today().year)), date.today().year)
@@ -69,6 +77,10 @@ def holding_return(px, d0, d1, rule: str = "conservative") -> tuple[float | None
     if last >= d1 - np.timedelta64(7, "D"):
         p1, _ = _price_at(px, d1)
         return p1 / p0 - 1, "ok"
+    # données récentes manquantes (trou de quelques jours chez Yahoo) : pas une radiation
+    today = np.datetime64(date.today().isoformat())
+    if (today - last).astype(int) <= 30:
+        return float(px.adj[-1]) / p0 - 1, "last_price"
     # radiation / fin de cotation pendant la période
     i_last = len(px) - 1
     p_last = float(px.adj[i_last])

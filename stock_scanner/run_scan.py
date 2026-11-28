@@ -86,7 +86,8 @@ def cmd_backtest(a, cfg):
     ctx = _ctx(cfg)
     params = {k: v for k, v in {"start_year": a.start, "end_year": a.end, "top_n": a.top,
                                  "min_market_cap": a.min_cap, "selection": a.selection,
-                                 "rebalance": "semiannual" if a.semiannual else None}.items() if v is not None}
+                                 "rebalance": "monthly" if a.monthly else ("semiannual" if a.semiannual else None)}.items()
+              if v is not None}
     if a.track:
         params["track_tickers"] = a.track
     http = HttpClient(cfg["general"]["sec_user_agent"], cfg["collect"]["sec_requests_per_second"])
@@ -213,6 +214,7 @@ def main():
     b.add_argument("--selection", help="score | opportunities | profile:F")
     b.add_argument("--track", nargs="*")
     b.add_argument("--semiannual", action="store_true")
+    b.add_argument("--monthly", action="store_true", help="une sélection le 1er de chaque mois")
     r = sub.add_parser("rank")
     r.add_argument("ticker")
     r.add_argument("years", nargs="+")
@@ -223,7 +225,7 @@ def main():
     sm.add_argument("--top", type=int, default=10)
     sm.add_argument("--start", type=int)
     sm.add_argument("--end", type=int)
-    sm.add_argument("--currency", default="EUR", choices=["EUR", "USD"])
+    sm.add_argument("--currency", default="EUR", choices=["EUR", "USD", "GBP"])
     sm.add_argument("--backtest", type=int, help="numéro du backtest (défaut : le dernier)")
     sm.add_argument("--csv")
     s = sub.add_parser("schedule")
