@@ -201,7 +201,8 @@ def page_opportunities():
         countries = c[2].multiselect("Pays", sorted(df["country"].dropna().unique()))
         cap_rng = c[3].select_slider("Capitalisation", ["0", "300M", "2Md", "10Md", "50Md", "200Md", "∞"], value=("0", "∞"))
         idx = st.radio("Indices", ["Tous", "S&P 500", "Nasdaq-100", "Hors S&P 500 et Nasdaq-100"], horizontal=True)
-        sort_by = st.radio("Trier par", ["Score global", "Score personnalisé", "Potentiel", "Valorisation", "Baisse"], horizontal=True)
+        sort_by = st.radio("Trier par", ["Score global", "Score personnalisé", "Score de retournement", "Potentiel",
+                                         "Valorisation", "Baisse"], horizontal=True)
     capmap = {"0": 0, "300M": 3e8, "2Md": 2e9, "10Md": 1e10, "50Md": 5e10, "200Md": 2e11, "∞": 1e20}
     d = df.copy()
     if only_opp:
@@ -220,7 +221,8 @@ def page_opportunities():
         d = d[d["in_ndx"] == 1]
     elif idx.startswith("Hors"):
         d = d[(d["in_sp500"] != 1) & (d["in_ndx"] != 1)]
-    key = {"Score global": "global_score", "Score personnalisé": "personal_score", "Potentiel": "potential",
+    key = {"Score global": "global_score", "Score personnalisé": "personal_score",
+           "Score de retournement": "turnaround", "Potentiel": "potential",
            "Valorisation": "valuation", "Baisse": "drawdown"}[sort_by]
     d = d.sort_values(key, ascending=False, na_position="last")
     st.caption(f"{len(d)} sociétés")
@@ -229,7 +231,7 @@ def page_opportunities():
         "Prix": d["price"].round(2), "Capitalisation": d["market_cap"].map(fmt_cap),
         "Baisse depuis sommet": (d["drawdown"] * 100).round(0), "Croissance CA 1 an": (d["revenue_growth"] * 100).round(1),
         "EV/CA": d["ev_sales"].round(1), "PER": d["pe"].round(1), "Score": d["global_score"],
-        "Score perso.": d["personal_score"], "Qualité": d["quality"], "Valorisation": d["valuation"],
+        "Score perso.": d["personal_score"], "Retournement": d["turnaround"], "Qualité": d["quality"], "Valorisation": d["valuation"],
         "Potentiel": d["potential"], "Risque": d["risk_level"], "Profils": d["profiles"],
         "Potentiel estimé": d["potential_label"],
     })
@@ -306,9 +308,12 @@ def page_company():
         for e in sc.get("explanation", []):
             c2.markdown(f"- {e}")
         c2.caption(f"Couverture des données : {sc['data_coverage'] * 100:.0f} % (indice de confiance)")
-        for key, label in SCORE_LABELS.items():
+        if sc.get("turnaround") is not None:
+            c2.caption(f"Score de retournement (profil F, hors score global) : {sc['turnaround']:.0f}/100")
+        for key, label in list(SCORE_LABELS.items()) + [("turnaround", "Retournement (profil F)")]:
             dets = sc["details"].get(key, [])
-            with st.expander(f"{label} : {subs.get(key) if subs.get(key) is not None else 'n.d.'}"):
+            val = sc.get("turnaround") if key == "turnaround" else subs.get(key)
+            with st.expander(f"{label} : {val if val is not None else 'n.d.'}"):
                 st.dataframe(pd.DataFrame(dets), hide_index=True, use_container_width=True)
     with tabs[1]:
         dfp = store.load_prices(t)

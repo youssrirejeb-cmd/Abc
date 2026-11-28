@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS scores (
     pe REAL,
     personal_score REAL,
     conviction INTEGER,
+    turnaround REAL,
     details_json TEXT,
     PRIMARY KEY (run_id, ticker)
 );
@@ -160,7 +161,7 @@ class Storage:
     def _migrate(self) -> None:
         """Ajoute les colonnes apparues dans les versions récentes."""
         wanted = {"watchlist": {"conviction": "INTEGER DEFAULT 3"},
-                  "scores": {"personal_score": "REAL", "conviction": "INTEGER"}}
+                  "scores": {"personal_score": "REAL", "conviction": "INTEGER", "turnaround": "REAL"}}
         for table, cols in wanted.items():
             have = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
             for c, typ in cols.items():
@@ -234,7 +235,8 @@ class Storage:
 
     def companies_df(self, active_only: bool = True) -> pd.DataFrame:
         sql = "SELECT * FROM companies" + (" WHERE active=1" if active_only else "")
-        return self.query_df(sql)
+        df = self.query_df(sql)
+        return df.astype(object).where(df.notna(), None)  # NaN -> None (textes et nombres manquants)
 
     def company(self, ticker: str) -> dict | None:
         rows = self.query("SELECT * FROM companies WHERE ticker=?", (ticker,))
@@ -341,7 +343,7 @@ class Storage:
         "run_id", "ticker", "as_of", "global_score", "quality", "strength", "valuation", "growth",
         "potential", "moat", "discount", "catalysts", "risk", "coverage", "is_opportunity", "profiles",
         "risk_level", "potential_label", "market_cap", "price", "drawdown", "revenue_growth",
-        "ev_sales", "pe", "personal_score", "conviction", "details_json",
+        "ev_sales", "pe", "personal_score", "conviction", "turnaround", "details_json",
     ]
 
     def save_scores(self, rows: list[dict]) -> None:

@@ -148,6 +148,7 @@ def analyze_company(ctx: Context, company: dict, as_of, live: dict | None = None
     ft["ticker"] = t
     ft["sector"] = company.get("sector")
     ft["industry"] = company.get("industry")
+    ft["country"] = company.get("country")
     th = detect_themes(company.get("summary"), company.get("industry"), company.get("sector"), ctx.cfg.get("themes"))
     ft["theme_tailwind"] = th["tailwind"]
     snap = None
@@ -447,7 +448,7 @@ def run_analysis(ctx: Context, prog: Progress | None = None, enrich_top: int = 3
             "risk_level": sc["risk_level"], "potential_label": potential_label(scen),
             "market_cap": ft.get("market_cap"), "price": ft.get("price"), "drawdown": ft.get("dd_ath"),
             "revenue_growth": ft.get("revenue_growth_1y"), "ev_sales": ft.get("ev_sales"), "pe": ft.get("pe"),
-            "personal_score": p_score, "conviction": c_,
+            "personal_score": p_score, "conviction": c_, "turnaround": sc.get("turnaround"),
             "details_json": json.dumps(clean_json(details), default=_jsonable),
         })
         if len(rows) >= 200:

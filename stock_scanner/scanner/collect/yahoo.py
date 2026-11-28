@@ -32,6 +32,8 @@ _limiter = RateLimiter(3)
 
 
 def _clean(v):
+    if isinstance(v, str) and v.strip().lower() in ("infinity", "-infinity", "nan", "inf", "-inf", ""):
+        return None
     if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
         return None
     return v

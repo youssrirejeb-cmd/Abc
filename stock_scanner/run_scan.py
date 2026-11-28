@@ -73,7 +73,7 @@ def _print_track(res, years=None):
         print("Aucune donnée de suivi.")
         return
     df = pd.DataFrame(rows)
-    cols = [c for c in ["date", "ticker", "rang", "sur", "percentile", "score", "profils", "selectionne",
+    cols = [c for c in ["date", "ticker", "rang", "sur", "percentile", "score", "score_retournement", "profils", "rang_dans_profil", "selectionne",
                         "quality", "valuation", "growth", "potential", "risk", "drawdown", "revenue_growth_1y",
                         "diagnostic", "raison"] if c in df]
     print(df[cols].to_string(index=False))
@@ -84,7 +84,8 @@ def cmd_backtest(a, cfg):
     from scanner.collect.http import HttpClient
     ctx = _ctx(cfg)
     params = {k: v for k, v in {"start_year": a.start, "end_year": a.end, "top_n": a.top,
-                                 "min_market_cap": a.min_cap, "selection": a.selection}.items() if v is not None}
+                                 "min_market_cap": a.min_cap, "selection": a.selection,
+                                 "rebalance": "semiannual" if a.semiannual else None}.items() if v is not None}
     if a.track:
         params["track_tickers"] = a.track
     http = HttpClient(cfg["general"]["sec_user_agent"], cfg["collect"]["sec_requests_per_second"])
@@ -107,12 +108,15 @@ def cmd_rank(a, cfg):
     ctx = _ctx(cfg)
     years = [int(y) for y in a.years]
     res = run_backtest(ctx, {"start_year": min(years), "end_year": max(years), "track_tickers": [a.ticker.upper()],
-                             "track_years": years, "measure_coverage": False},
+                             "track_years": years, "measure_coverage": False,
+                             "rebalance": "semiannual" if a.semiannual else "annual"},
                        progress=lambda d, t, m: print(f"  [{d}/{t}] {m}"))
     _print_track(res, set(years))
     for r in res["tracked"]:
         if int(r["date"][:4]) in years and r.get("explication"):
             print(f"\n{r['ticker']} au {r['date']} — rang {r['rang']}/{r['sur']} — {r.get('diagnostic')}")
+            for e in r.get("pourquoi_profils") or []:
+                print("    PROFIL :", e)
             for e in r["explication"]:
                 print("   ", e)
 
@@ -179,9 +183,11 @@ def main():
     b.add_argument("--min-cap", type=float)
     b.add_argument("--selection", help="score | opportunities | profile:F")
     b.add_argument("--track", nargs="*")
+    b.add_argument("--semiannual", action="store_true")
     r = sub.add_parser("rank")
     r.add_argument("ticker")
     r.add_argument("years", nargs="+")
+    r.add_argument("--semiannual", action="store_true", help="dates de sélection en avril ET octobre")
     sub.add_parser("study")
     s = sub.add_parser("schedule")
     s.add_argument("--every", type=float, default=24)

@@ -32,6 +32,8 @@ def classify_profiles(ft: dict, sc: dict, diag: dict, cfg: dict) -> list[dict]:
     dd = _g(ft, "dd_ath", 0)
     mcap = _g(ft, "market_cap", 0)
     structural = diag.get("is_structural", False)
+    # secteur financier : les ratios de marge / croissance du CA ne sont pas comparables
+    financial = (ft.get("sector") or "") in (cfg.get("financial_sectors") or [])
 
     c = p["A_leader_delaisse"]
     if (dd >= c["min_drawdown"] and _g(s, "quality", 0) >= c["min_quality"] and _g(s, "moat", 0) >= c["min_moat"]
@@ -40,7 +42,7 @@ def classify_profiles(ft: dict, sc: dict, diag: dict, cfg: dict) -> list[dict]:
                                        f"en baisse de {dd * 100:.0f} % sans dégradation structurelle identifiée."})
 
     c = p["B_potentiel_sous_estime"]
-    if (mcap >= c["min_market_cap"] and _g(s, "potential", 0) >= c["min_potential"] and _g(s, "quality", 0) >= c["min_quality"]
+    if (not financial and mcap >= c["min_market_cap"] and _g(s, "potential", 0) >= c["min_potential"] and _g(s, "quality", 0) >= c["min_quality"]
             and _g(s, "valuation", 0) >= c["min_valuation"] and _g(ft, "theme_tailwind", 0) >= c["min_theme_tailwind"]
             and _g(ft, "growth_gap", -1) >= c["min_growth_gap"]):
         out.append({"code": "B", "why": (
@@ -52,22 +54,24 @@ def classify_profiles(ft: dict, sc: dict, diag: dict, cfg: dict) -> list[dict]:
     accel = _g(ft, "revenue_acceleration", 0)
     mexp = _g(ft, "op_margin_change_3y", 0)
     # transformation = accélération ET marges qui ne se dégradent pas, ou forte expansion des marges seule
-    if (((accel >= c["min_revenue_acceleration"] and mexp >= c["min_margin_expansion"])
-         or (mexp >= c.get("min_margin_expansion_alone", 0.10) and _g(ft, "revenue_growth_1y", 0) > 0.05))
+    accel_ok = accel >= c["min_revenue_acceleration"] and mexp >= c["min_margin_expansion"]
+    margin_ok = mexp >= c.get("min_margin_expansion_alone", 0.10) and _g(ft, "revenue_growth_1y", 0) > 0.05
+    if (not financial and (accel_ok or margin_ok)
             and _g(ft, "theme_tailwind", 0) >= c["min_theme_tailwind"] and not structural
             and _g(ft, "revenue_growth_1y", -1) > 0):
         out.append({"code": "C", "why": f"Activité en mutation : accélération du CA {accel * 100:+.0f} pts, marge op. "
                                        f"{mexp * 100:+.1f} pts sur 3 ans, sur un thème porteur."})
 
     c = p["D_future_dominante"]
-    if (_g(s, "growth", 0) >= c["min_growth"] and _g(s, "moat", 0) >= c["min_moat"]
+    if (not financial and _g(s, "growth", 0) >= c["min_growth"] and _g(s, "moat", 0) >= c["min_moat"]
             and _g(ft, "gross_margin", 0) >= c["min_gross_margin"] and _g(ft, "revenue_cagr_3y", 0) >= c["min_revenue_cagr_3y"]):
         out.append({"code": "D", "why": f"Croissance forte et durable ({ft['revenue_cagr_3y'] * 100:.0f} %/an sur 3 ans) avec "
                                        f"marge brute de {ft['gross_margin'] * 100:.0f} % : position potentiellement dominante."})
 
     c = p["E_recuperation"]
     if (dd >= c["min_drawdown"] and _g(s, "strength", 0) >= c["min_strength"] and _g(s, "quality", 0) >= c["min_quality"]
-            and _g(ft, "revenue_growth_1y", -1) >= c["min_revenue_growth_1y"] and not structural):
+            and _g(ft, "revenue_growth_1y", -1) >= c["min_revenue_growth_1y"] and not structural
+            and _g(s, "valuation", 100) >= c.get("min_valuation", 0)):
         out.append({"code": "E", "why": f"Qualité correcte et bilan solide (solidité {s['strength']:.0f}/100) malgré une chute de "
                                        f"{dd * 100:.0f} % : cause diagnostiquée « {diag.get('label', 'n.d.')} »."})
 
@@ -83,8 +87,10 @@ def classify_profiles(ft: dict, sc: dict, diag: dict, cfg: dict) -> list[dict]:
         cash_ok = (_g(ft, "net_debt_ebitda", 99) <= c["max_net_debt_ebitda"]
                    or _g(ft, "cash_runway_years", 0) >= c["min_cash_runway_years"]
                    or (_g(ft, "fcf", -1) > 0 and _g(ft, "current_ratio", 0) >= 1.2))
+        # R&D maintenue : pas de coupe récente, et pas de coupe forte sur 3 ans — sauf si elle repart nettement à la hausse
         rnd_kept = (rnd1 is not None and rnd1 >= c["min_rnd_change_1y"]
-                    and (rnd3 is None or rnd3 >= c["min_rnd_change_3y"]) and rnd_int >= c["min_rnd_intensity"])
+                    and (rnd3 is None or rnd3 >= c["min_rnd_change_3y"] or rnd1 >= c.get("rnd_regrowth_1y", 0.05))
+                    and rnd_int >= c["min_rnd_intensity"])
         if (g1 is not None and g1 >= c["min_revenue_growth_1y"]
                 and ((prev3 is not None and prev3 <= c["max_prior_revenue_cagr_3y"]) or downs >= c["min_down_years"])
                 and om1 is not None and om1 >= c["min_op_margin_change_1y"]

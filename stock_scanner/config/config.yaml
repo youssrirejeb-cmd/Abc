@@ -74,7 +74,7 @@ collect:
 # ---------------------------------------------------------------------
 detection:
   drawdown_levels: [0.30, 0.50, 0.70]
-  min_global_score: 60          # score global minimal pour être « opportunité »
+  min_global_score: 65          # score global minimal pour être « opportunité »
   max_risk_score: 70            # au-delà : exclu des opportunités
   min_data_coverage: 0.55       # part minimale des indicateurs disponibles
   profiles:
@@ -103,7 +103,8 @@ detection:
     E_recuperation:
       min_drawdown: 0.50
       min_strength: 55
-      min_quality: 50
+      min_quality: 55
+      min_valuation: 50
       min_revenue_growth_1y: -0.10
     F_retournement:             # CA qui réaccélère après plusieurs années de baisse
       min_revenue_growth_1y: 0.05        # le CA repart
@@ -111,7 +112,8 @@ detection:
       min_down_years: 2                  # ...ou au moins 2 années de recul sur les 4 précédentes
       min_op_margin_change_1y: 0.0       # marges qui remontent
       min_rnd_change_1y: -0.05           # R&D maintenue (pas de coupe > 5 %)
-      min_rnd_change_3y: -0.15
+      min_rnd_change_3y: -0.15           # ...ni de coupe > 15 % sur 3 ans,
+      rnd_regrowth_1y: 0.05              # ...sauf si la R&D repart nettement à la hausse (≥ +5 % sur 1 an)
       min_rnd_intensity: 0.03
       max_net_debt_ebitda: 2.5           # trésorerie suffisante : dette nette maîtrisée...
       min_cash_runway_years: 2.0         # ...ou au moins 2 ans d'autonomie
@@ -137,6 +139,8 @@ scoring:
   # Score personnalisé = score global + (conviction - 3) x ce nombre de points.
   conviction_points_per_level: 4
   structural_decline_penalty: 15
+  # Pénalité pays = ce nombre x risque pays (voir regulatory_risk_by_country). Chine : 10 x 0,75 = -7,5 pts
+  country_risk_penalty: 10
 
 valuation_model:
   discount_rate: 0.09        # taux d'actualisation (rendement exigé)
@@ -205,6 +209,21 @@ themes:
 # Secteurs cycliques (aide au diagnostic d'une baisse)
 cyclical_sectors: [Energy, Basic Materials, Industrials, Consumer Cyclical, Real Estate]
 cyclical_industries_keywords: [semiconductor, auto, steel, chemical, oil, gas, mining, airline, homebuild, memory, shipping]
+# Banques, assureurs : marges, dette et croissance du CA n'ont pas le même sens.
+# Les profils B, C et D (fondés sur ces ratios) leur sont désactivés.
+financial_sectors: [Financial Services]
+# Risque réglementaire / géopolitique par pays (le max avec le secteur est retenu)
+regulatory_risk_by_country:
+  China: 0.75
+  Hong Kong: 0.65
+  Macau: 0.65
+  Russia: 0.9
+  Kazakhstan: 0.6
+  Turkey: 0.6
+  Argentina: 0.6
+  Brazil: 0.5
+  Mexico: 0.45
+  Greece: 0.45
 # Risque réglementaire de base par secteur (0-1)
 regulatory_risk_by_sector:
   Healthcare: 0.6

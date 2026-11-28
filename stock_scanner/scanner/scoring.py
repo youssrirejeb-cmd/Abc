@@ -37,6 +37,17 @@ def _x(x):
     return "n.d." if x is None else f"{x:.1f}x"
 
 
+def _num(v):
+    """Convertit en float (les sources renvoient parfois du texte, ex. « Infinity ») ; None si invalide."""
+    if v is None or isinstance(v, bool):
+        return v
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if (math.isnan(x) or math.isinf(x)) else x
+
+
 class Component:
     __slots__ = ("key", "label", "weight", "fn", "fmt")
 
@@ -48,8 +59,11 @@ def _evaluate(ft: dict, comps: list[Component]) -> tuple[float | None, float, li
     tot_w = sum(c.weight for c in comps)
     acc, w_used, details = 0.0, 0.0, []
     for c in comps:
-        v = ft.get(c.key)
-        p = c.fn(v, ft) if v is not None else None
+        v = _num(ft.get(c.key))
+        try:
+            p = c.fn(v, ft) if v is not None else None
+        except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+            p = None
         if p is None:
             details.append({"indicateur": c.label, "valeur": "n.d.", "points": None, "poids": c.weight})
             continue
@@ -141,9 +155,24 @@ RISK = [  # points = niveau de RISQUE (100 = très risqué)
     Component("revenue_growth_1y", "Baisse du chiffre d'affaires", 1.0, lambda v, f: lin(v, [(-0.25, 100), (-0.1, 60), (0.0, 25), (0.1, 0)])),
     Component("op_margin", "Pertes opérationnelles", 1.0, lambda v, f: lin(v, [(-0.3, 100), (-0.05, 60), (0.05, 20), (0.15, 0)])),
     Component("market_cap", "Taille / liquidité", 0.7, lambda v, f: lin(math.log10(max(v, 1e6)), [(8.5, 90), (9.3, 55), (10, 25), (11, 5)]), lambda v: f"{v / 1e9:,.1f} Md$"),
-    Component("regulatory_risk", "Risque réglementaire sectoriel", 0.8, lambda v, f: v * 100, lambda v: f"{v:.2f}"),
+    Component("regulatory_risk", "Risque réglementaire (secteur / pays)", 1.2, lambda v, f: v * 100, lambda v: f"{v:.2f}"),
     Component("valuation_risk", "Risque de valorisation (P/S élevé)", 1.0, lambda v, f: lin(v, [(2, 0), (8, 30), (20, 70), (40, 100)]), _x),
     Component("structural_flag", "Baisse structurelle diagnostiquée", 1.5, lambda v, f: 100.0 if v else 0.0, lambda v: "oui" if v else "non"),
+]
+
+# Score de RETOURNEMENT (profil F) : non inclus dans le score global, il sert à
+# classer les sociétés en retournement entre elles (le score global pénalise
+# naturellement les sociétés encore en pertes).
+TURNAROUND = [
+    Component("revenue_growth_1y", "Reprise du CA (1 an)", 2.0, lambda v, f: lin(v, [(0.0, 0), (0.05, 40), (0.15, 75), (0.3, 100)])),
+    Component("revenue_acceleration", "Ampleur de la réaccélération", 1.5, lambda v, f: lin(v, [(0.0, 20), (0.1, 60), (0.25, 100)])),
+    Component("op_margin_change_1y", "Remontée des marges (1 an)", 1.5, lambda v, f: lin(v, [(-0.02, 0), (0.0, 30), (0.03, 65), (0.08, 100)])),
+    Component("gross_margin_change_3y", "Évolution de la marge brute (3 ans)", 1.0, lambda v, f: lin(v, [(-0.05, 0), (0.0, 50), (0.05, 100)])),
+    Component("rnd_intensity", "R&D maintenue (en % du CA)", 1.5, lambda v, f: lin(v, [(0.02, 0), (0.08, 50), (0.15, 85), (0.2, 100)])),
+    Component("rnd_change_1y", "Évolution de la R&D (1 an)", 1.0, lambda v, f: lin(v, [(-0.1, 0), (0.0, 50), (0.1, 100)])),
+    Component("ps_hist_pct", "Valorisation basse vs historique", 1.5, lambda v, f: lin(v, [(0, 100), (0.3, 70), (0.7, 25), (1, 0)])),
+    Component("ev_gross_profit", "EV / marge brute", 1.0, lambda v, f: lin(v, [(2, 100), (6, 70), (15, 30), (30, 0)]), _x),
+    Component("cash_safety", "Sécurité financière (trésorerie / autonomie)", 2.0, lambda v, f: v * 100, lambda v: f"{v:.2f}"),
 ]
 
 SUBSCORES = {
@@ -181,8 +210,17 @@ def derived_inputs(ft: dict, cfg: dict) -> dict:
     r1 = ft.get("ret_1y")
     if g is not None and r1 is not None:
         ft["fundamentals_vs_price"] = max(-1, min(1, g - r1))
-    ft["regulatory_risk"] = (cfg.get("regulatory_risk_by_sector") or {}).get(ft.get("sector") or "", 0.3)
+    ft["regulatory_risk"] = max((cfg.get("regulatory_risk_by_sector") or {}).get(ft.get("sector") or "", 0.3),
+                                (cfg.get("regulatory_risk_by_country") or {}).get(ft.get("country") or "", 0.0))
     ft["valuation_risk"] = ft.get("ps")
+    # sécurité financière 0-1 (pour le score de retournement)
+    fcf, runway, nde, cr = ft.get("fcf"), ft.get("cash_runway_years"), ft.get("net_debt_ebitda"), ft.get("current_ratio")
+    if fcf is not None:
+        safety = 0.6 if fcf > 0 else min(0.6, (runway or 0) / 5)
+        if nde is not None:
+            safety += 0.3 if nde <= 0 else (0.2 if nde < 2 else (0.1 if nde < 90 and nde < 4 else 0.0))
+        safety += 0.1 if (cr or 0) >= 1.5 else 0.0
+        ft["cash_safety"] = min(1.0, safety)
     return ft
 
 
@@ -231,6 +269,9 @@ def score_company(ft: dict, cfg: dict) -> dict:
     glob = acc / wsum if wsum else 0.0
     if ft.get("structural_flag"):
         glob -= scfg.get("structural_decline_penalty", 15)
+    creg = (cfg.get("regulatory_risk_by_country") or {}).get(ft.get("country") or "", 0.0)
+    if creg:
+        glob -= scfg.get("country_risk_penalty", 10) * creg  # ex. Chine : -7,5 points
     cov_all = float(np.mean([v for v in res["coverage"].values()]))
     # Données très incomplètes : on rapproche le score de 50 (prudence)
     if cov_all < 0.6:
@@ -238,6 +279,9 @@ def score_company(ft: dict, cfg: dict) -> dict:
     res["global"] = round(max(0.0, min(100.0, glob)), 1)
     res["data_coverage"] = round(cov_all, 2)
     risk = res["subscores"]["risk"]
+    ts, tcov, tdet = _evaluate(ft, TURNAROUND)
+    res["turnaround"] = None if ts is None else round(ts, 1)
+    res["details"]["turnaround"] = tdet
     res["risk_level"] = ("n.d." if risk is None else "Faible" if risk < 30 else "Modéré" if risk < 50
                          else "Élevé" if risk < 70 else "Très élevé")
     res["explanation"] = explain(res, ft)

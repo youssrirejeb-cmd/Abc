@@ -15,7 +15,7 @@ import re
 
 
 def detect_themes(summary: str | None, industry: str | None, sector: str | None, themes_cfg: dict) -> dict:
-    text = " " + " ".join(x for x in (summary, industry, sector) if x).lower() + " "
+    text = " " + " ".join(x for x in (summary, industry, sector) if isinstance(x, str) and x).lower() + " "
     text = re.sub(r"[\(\),;:]", " ", text)
     hits: dict[str, dict] = {}
     for name, th in (themes_cfg or {}).items():
@@ -84,8 +84,13 @@ def diagnose_drop(ft: dict, snap_ath: dict | None, cfg: dict, sector=None, indus
     om_chg = (om_now - om_ath) if (om_now is not None and om_ath is not None) else None
     out["op_margin_change_since_ath"] = om_chg
     cyc = is_cyclical(sector, industry, cfg)
-    distress = ((ft.get("net_debt_ebitda") or 0) > 5 or
-                ((ft.get("fcf") or 0) < 0 and (ft.get("cash_runway_years") or 99) < 2))
+    nde = ft.get("net_debt_ebitda")
+    fcf = ft.get("fcf")
+    runway = ft.get("cash_runway_years")
+    distress = ((nde is not None and 5 < nde < 90)                                  # dette lourde vs EBITDA positif
+                or (fcf is not None and fcf < 0 and runway is not None and runway < 2)  # < 2 ans de trésorerie
+                or (nde is not None and nde >= 90 and fcf is not None and fcf <= 0
+                    and (runway is None or runway < 3)))                             # EBITDA négatif, dette et cash burn
     dilution = (ft.get("shares_cagr_3y") or 0) > 0.08
     if decomposition:
         expl.append(f"Baisse de {dd * 100:.0f} % depuis le plus haut du {ft.get('ath_date')}.")
@@ -194,6 +199,13 @@ def risk_list(ft: dict, diag: dict, sector: str | None, cfg: dict) -> list[str]:
     reg = (cfg.get("regulatory_risk_by_sector") or {}).get(sector or "", 0.3)
     if reg >= 0.5:
         r.append(f"Secteur à risque réglementaire notable ({sector}).")
+    creg = (cfg.get("regulatory_risk_by_country") or {}).get(ft.get("country") or "", 0.0)
+    if creg >= 0.45:
+        r.append(f"Risque réglementaire / géopolitique lié au pays ({ft.get('country')}) : intervention de l'État, "
+                 "structures juridiques (VIE), contrôle des capitaux, risque de radiation des ADR.")
+    if sector in (cfg.get("financial_sectors") or []):
+        r.append("Secteur financier : marges, dette et croissance du CA s'interprètent différemment ; score à lire avec "
+                 "prudence (préférer valeur comptable, ROE, qualité du crédit).")
     if (ft.get("market_cap") or 0) < 1e9:
         r.append("Petite capitalisation : liquidité et visibilité plus faibles.")
     if ft.get("revenue") is None:

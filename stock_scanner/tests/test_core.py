@@ -268,3 +268,13 @@ def test_delisting_rule():
     px2 = make_prices("2015-01-01", "2016-06-30", f=lambda i, n: 20.0)
     r2, status2 = holding_return(px2, np.datetime64("2015-06-01"), np.datetime64("2017-06-01"))
     assert status2 == "delisted_exit" and r2 == pytest.approx(0)
+
+
+def test_scoring_robust_to_text_values():
+    ft = {"forward_pe": "Infinity", "pe": "12.5", "gross_margin": float("nan"), "revenue_growth_1y": 0.1}
+    sc = score_company(ft, CFG)
+    assert 0 <= sc["global"] <= 100
+
+
+def test_themes_with_missing_summary():
+    assert detect_themes(float("nan"), "Semiconductors", None, CFG["themes"])["tailwind"] > 0

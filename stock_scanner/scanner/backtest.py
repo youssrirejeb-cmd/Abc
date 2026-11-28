@@ -166,6 +166,17 @@ def run_backtest(ctx: Context, params: dict | None = None, progress=None, http: 
         ranked = sorted(scored, key=lambda t: scored[t]["score"]["global"], reverse=True)
         universe_sizes.append({"date": str(d), "n": len(ranked)})
         rank_of = {t: i + 1 for i, t in enumerate(ranked)}
+        # rang au sein de chaque profil (ex. rang parmi les « Retournement »)
+        prof_rank: dict[tuple[str, str], tuple[int, int]] = {}
+        def profile_key(t, code):  # le profil F se classe sur le score de retournement
+            sc_ = scored[t]["score"]
+            return (sc_.get("turnaround") or 0) if code == "F" else sc_["global"]
+
+        for code in "ABCDEF":
+            members = sorted((t for t in ranked if any(p["code"] == code for p in scored[t]["profiles"])),
+                             key=lambda t, c=code: profile_key(t, c), reverse=True)
+            for i, t in enumerate(members):
+                prof_rank[(t, code)] = (i + 1, len(members))
         for t in track:
             if t in scored:
                 s = scored[t]
@@ -173,8 +184,12 @@ def run_backtest(ctx: Context, params: dict | None = None, progress=None, http: 
                 rankings_tracked.append({
                     "date": str(d), "ticker": t, "rang": rank_of[t], "sur": len(ranked),
                     "percentile": round(1 - (rank_of[t] - 1) / max(1, len(ranked)), 3),
-                    "score": s["score"]["global"], "profils": ",".join(p["code"] for p in s["profiles"]),
+                    "score": s["score"]["global"], "score_retournement": s["score"].get("turnaround"),
+                    "profils": ",".join(p["code"] for p in s["profiles"]),
                     "opportunite": s["opportunity"], "selectionne": rank_of[t] <= top_n,
+                    "rang_dans_profil": "; ".join(f"{p['code']}: {prof_rank[(t, p['code'])][0]}/{prof_rank[(t, p['code'])][1]}"
+                                                 for p in s["profiles"]) or None,
+                    "pourquoi_profils": [p["why"] for p in s["profiles"]],
                     **{k: s["score"]["subscores"].get(k) for k in ("quality", "strength", "valuation", "growth",
                                                                     "potential", "moat", "risk")},
                     "drawdown": ft.get("dd_ath"), "ps": ft.get("ps"), "revenue_growth_1y": ft.get("revenue_growth_1y"),
@@ -188,7 +203,8 @@ def run_backtest(ctx: Context, params: dict | None = None, progress=None, http: 
             pool = [t for t in ranked if scored[t]["opportunity"]]
         elif select_mode.startswith("profile:"):
             code = select_mode.split(":", 1)[1]
-            pool = [t for t in ranked if any(p["code"] == code for p in scored[t]["profiles"])]
+            pool = sorted((t for t in ranked if any(p["code"] == code for p in scored[t]["profiles"])),
+                          key=lambda t: profile_key(t, code), reverse=True)
         else:
             pool = ranked
         sel = pool[:top_n]
@@ -221,7 +237,9 @@ def run_backtest(ctx: Context, params: dict | None = None, progress=None, http: 
         port_r = float(np.mean(rets)) if rets else 0.0
         if curves:
             pc = pd.concat(curves, axis=1).mean(axis=1)
-            equity = pd.concat([equity, pc * nav]) if not equity.empty else pc * nav
+        else:  # aucune société sélectionnée : portefeuille en liquidités sur la période
+            pc = pd.Series(1.0, index=pd.date_range(pd.Timestamp(d), pd.Timestamp(d_next), freq="MS"))
+        equity = pd.concat([equity, pc * nav]) if not equity.empty else pc * nav
         nav *= 1 + port_r
         per = {"date": str(d), "end": str(d_next), "n_universe": len(ranked), "n_selected": len(sel),
                "portfolio": port_r}

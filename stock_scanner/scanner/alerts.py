@@ -38,8 +38,10 @@ def generate_alerts(store: Storage, cfg: dict, run_id: int) -> list[dict]:
     for _, r in cur.iterrows():
         t = r["ticker"]
         p = prev.loc[t] if (not prev.empty and t in prev.index) else None
-        if acfg.get("new_opportunity", True) and r["is_opportunity"] and (p is None or not p["is_opportunity"]):
-            if prev_id:  # pas d'avalanche lors du tout premier run
+        # nouvelle opportunité : seulement pour une société déjà analysée au run précédent
+        # (une société qui entre dans l'univers n'est pas un « changement »)
+        if acfg.get("new_opportunity", True) and r["is_opportunity"] and p is not None and not p["is_opportunity"]:
+            if prev_id:
                 add(t, "nouvelle_opportunite", f"{t} ({r['name']}) devient une opportunité : score {r['global_score']:.0f}, "
                                                f"profils {r['profiles'] or '-'}.")
         if p is not None and p["global_score"] is not None and r["global_score"] is not None:

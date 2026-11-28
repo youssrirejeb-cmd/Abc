@@ -54,7 +54,7 @@ python run_scan.py full                  # univers complet
 python run_scan.py analyze               # recalcul des scores sans retéléchargement (après un changement de config)
 python run_scan.py top -n 40             # meilleures sociétés du dernier run
 python run_scan.py backtest --start 2012 --end 2024 --top 20
-python run_scan.py rank AMD 2015 2017    # rang d'une société dans le scanner à ces dates (point-in-time)
+python run_scan.py rank AMD 2015 2017 --semiannual   # rang d'une société à ces dates (point-in-time)
 python run_scan.py study                 # gagnants historiques vs échecs
 python run_scan.py watch add NVDA --conviction 5 --note "Thèse IA" --target 120
 python run_scan.py schedule --every 24   # exécution automatique toutes les 24 h
@@ -167,7 +167,12 @@ dernières sont **structurelles** : aucune décote n'est alors comptée comme un
 | **C · En transformation** | accélération du CA ou expansion des marges, sur un thème porteur |
 | **D · Future dominante** | croissance ≥ 70, avantage concurrentiel ≥ 60, marge brute ≥ 50 %, CA +20 %/an sur 3 ans |
 | **E · Récupération** | baisse ≥ 50 %, bilan solide, qualité correcte, CA stable, baisse non structurelle |
-| **F · Retournement** | CA qui **réaccélère** (≥ +5 % sur 1 an) **après plusieurs années de baisse** (CAGR des 3 années précédentes ≤ 0 ou au moins 2 années de recul), **marges qui remontent**, **R&D maintenue** (pas de coupe > 5 % sur 1 an ni > 15 % sur 3 ans, R&D ≥ 3 % du CA), **trésorerie suffisante** (dette nette/EBITDA ≤ 2,5, ou ≥ 2 ans d'autonomie, ou FCF positif et liquidité ≥ 1,2) |
+| **F · Retournement** | CA qui **réaccélère** (≥ +5 % sur 1 an) **après plusieurs années de baisse** (CAGR des 3 années précédentes ≤ 0 ou au moins 2 années de recul), **marges qui remontent**, **R&D maintenue** (pas de coupe > 5 % sur 1 an, ni > 15 % sur 3 ans sauf si elle repart à la hausse ≥ +5 %, R&D ≥ 3 % du CA), **trésorerie suffisante** (dette nette/EBITDA ≤ 2,5, ou ≥ 2 ans d'autonomie, ou FCF positif et liquidité ≥ 1,2) |
+
+Les sociétés du profil F sont classées entre elles par un **score de retournement**, hors score global : reprise
+et accélération du CA, remontée des marges, R&D, valorisation basse, sécurité financière. Le secteur financier est exclu
+des profils B, C et D, car ses ratios ne sont pas comparables. Le risque pays (Chine, Russie…) retire des points au
+score global (`scoring.country_risk_penalty`).
 
 ### 4.5 Scénarios et objectifs x2 à x10
 Trois scénarios à 5, 10 et 15 ans sont construits à partir du CA, de la croissance historique et du consensus, avec
@@ -233,6 +238,57 @@ stock_scanner/
 │   └── storage.py            # SQLite local (data/scanner.db)
 └── tests/                    # tests unitaires et d'intégration
 ```
+
+## 8. Résultats mesurés (exécution réelle, 28/11/2026)
+
+**Analyse en direct** : 5 819 sociétés cotées aux États-Unis recensées, 4 359 pré-sélectionnées, **3 304 analysées**
+au-dessus de 300 M$ (S&P 500, Nasdaq-100 et 22 valeurs internationales inclus). 342 opportunités sont détectées.
+Profils : A 158, B 85, C 199, D 58, E 287, F 79. Une analyse complète prend environ 50 minutes au premier lancement,
+environ 10 minutes ensuite.
+
+**Backtest point-in-time 2012-2025** (20 meilleurs scores, rebalancement annuel en avril, capitalisation ≥ 1 Md$) :
+
+| | Rendement annualisé | Drawdown max |
+|---|---|---|
+| Scanner (meilleurs scores) | 10,2 % | 34,4 % |
+| Scanner (profil F uniquement) | 11,5 % | 36,1 % |
+| Nasdaq-100 (QQQ) | 17,5 % | 32,6 % |
+| S&P 500 (SPY) | 13,7 % | 23,9 % |
+| MSCI World (indice prix) | 9,1 % | 26,4 % |
+
+Sur les 100 lignes évaluables à 10 ans, 61 ont réalisé au moins x2, 26 au moins x5 et 12 au moins x10. 37 % ont battu
+le S&P 500. La couverture de l'univers historique va de 47 % (2011) à 81 % (2023).
+
+**Ce qu'il faut en retenir** : utilisé comme stratégie mécanique (acheter les 20 premiers à poids égal), le scanner
+**n'a pas battu les indices** sur cette période dominée par quelques méga-capitalisations. Il trouve des
+multiplicateurs (x5, x10), mais la sélection aveugle en contient trop peu. C'est un **outil de présélection et
+d'explication** : il réduit des milliers de sociétés à quelques dizaines à étudier et dit pourquoi. La décision
+reste la vôtre.
+
+**Cas Nvidia** : en avril 2015, Nvidia était **8e sur 1 028** (profil A, 2e de ce profil), avec un P/S de 2,3, une
+croissance implicite d'environ 0 %, une trésorerie nette et 29 % du CA en R&D. Elle était dans les 20 sélectionnées
+en 2012, 2013, 2015, 2017, 2019 et 2025.
+
+**Cas AMD** (`python run_scan.py rank AMD 2015 2016 2017 --semiannual`) :
+
+| Date | Rang (score global) | Profil F | Rang dans le profil F | Diagnostic |
+|---|---|---|---|---|
+| avril 2015 | 991 / 1 028 | non (CA +4 %, encore en baisse sur 3 ans) | — | détresse financière |
+| avril 2016 | 1 000 / 1 013 | non (CA −28 %) | — | détresse financière |
+| avril 2017 | 982 / 1 095 | **oui** | 13 / 15 | données au sommet (2000) insuffisantes |
+| octobre 2017 | 1 028 / 1 145 | **oui** | 16 / 22 | données au sommet (2000) insuffisantes |
+| avril 2018 | 445 / 1 252 | oui | 6 / 33 | données au sommet (2000) insuffisantes |
+
+Le scanner **n'aurait pas sélectionné AMD** en 2015 ni en 2017. En 2015-2016, AMD était en quasi-détresse : pertes,
+dette, ROIC à −30 %. Le score global la pénalise, à juste titre du point de vue du risque. Le profil F la repère dès
+que le CA repart (avril 2017), mais après la hausse de 2016 (x6) sa valorisation n'était plus basse, et le score de
+retournement la classe dans le bas du profil. Avertissement : le critère « R&D maintenue » a été précisé (R&D qui
+repart à la hausse ≥ +5 % malgré des coupes passées) après avoir examiné AMD. Ce réglage n'est donc pas indépendant de
+ce cas.
+
+**Gagnants vs échecs** (`python run_scan.py study`) : avant leur envolée, les gagnants avaient un P/S médian de 2,3 contre
+13,6 pour les échecs, un ROIC médian de 54 % contre 20 % et une R&D de 13 % du CA contre 7 %. Les échecs étaient
+valorisés pour une croissance implicite très élevée. C'est le signal que le scanner pénalise.
 
 ## 7. Limites à connaître
 * Les comptes des sociétés non américaines sans dépôt SEC viennent de Yahoo et ne couvrent que 4-5 ans : leur
