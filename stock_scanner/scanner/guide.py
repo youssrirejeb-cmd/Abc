@@ -112,14 +112,19 @@ def analyze(details: dict, company: dict | None = None) -> dict:
         v = rev[0]["verdict"]
         need = rev[0]["croissance_ca_requise"]
         m10 = c10.get("multiple") or 0
+        res = (f"Pour tripler en 10 ans, le chiffre d'affaires devrait croître d'environ {_pct(need, False)}/an : jugé "
+               f"« {v.lower()} ». Scénario central à 10 ans : x{m10:.1f}.")
         st = OK if v in ("Accessible", "Plausible") else WARN if v == "Exigeant" else KO
         # le scénario central doit lui aussi laisser une vraie marge de hausse
-        if m10 < 1.3:
+        if m10 > 8 or (need is not None and need < -0.02):
+            # résultat hors norme : le modèle de marges est mal adapté (assureurs, distributeurs, holdings...)
+            st = WARN
+            res = (f"Estimation peu fiable pour ce type d'entreprise (scénario central x{m10:.1f} en 10 ans, hors norme) : "
+                   "le potentiel ne peut pas être jugé automatiquement.")
+        elif m10 < 1.3:
             st = KO if st != OK else WARN
         elif m10 < 2 and st == OK:
             st = WARN
-        res = (f"Pour tripler en 10 ans, le chiffre d'affaires devrait croître d'environ {_pct(need, False)}/an : jugé "
-               f"« {v.lower()} ». Scénario central à 10 ans : x{c10.get('multiple', 0):.1f}.")
     else:
         st, res = WARN, "Scénarios indisponibles (données insuffisantes)."
     checks.append({
