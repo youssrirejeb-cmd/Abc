@@ -185,7 +185,8 @@ def satellites_cached(run_id, rules_json, exclude, conv):
     """Sélection du jour, recalculée seulement si l'analyse, les règles ou tes convictions changent."""
     from scanner import strategy as S
     from scanner.pipeline import make_context
-    return S.todays_selection(make_context(C), json.loads(rules_json), exclude, run_id)
+    df_ = S.todays_selection(make_context(C), json.loads(rules_json), exclude, run_id)
+    return df_, df_.attrs.get("watch", []), df_.attrs.get("rejected", [])
 
 
 def page_dashboard():
@@ -215,17 +216,27 @@ def page_dashboard():
                  "rank": stc.get("rank", "score"), "filter": stc.get("filter", "aucun")}
         conv = tuple(sorted((r["ticker"], r["conviction"]) for r in store.query("SELECT ticker, conviction FROM watchlist")))
         with st.spinner("Calcul de la sélection…"):
-            sel = satellites_cached(run_id, json.dumps(rules, sort_keys=True), stc.get("exclude_nasdaq100_today", True), conv)
+            sel, watch_l, rej_l = satellites_cached(run_id, json.dumps(rules, sort_keys=True),
+                                                    stc.get("exclude_nasdaq100_today", True), conv)
         if not sel.empty:
             amt = st.number_input("Montant à investir", 500, 1_000_000, int(stc["amount"]), step=500, key="sat_amt")
             table = pd.DataFrame({
+                "Verdict": sel["verdict"] + " " + sel["verdict_label"],
                 "Ticker": sel["ticker"], "Société": sel["name"], "Secteur": sel["sector"],
                 "Score": sel["score"].round(0), "Pourquoi elle ressort": sel["profiles"].map(profiles_text),
                 "Capitalisation": sel["market_cap"].map(fmt_cap), "Baisse depuis le sommet": sel["drawdown"].map(fmt_pct),
                 "Risque": sel["risk_level"], "Montant": round(amt / len(sel), 2)})
             st.caption("👉 **Clique sur une ligne** pour ouvrir la fiche de la société.")
+            st.caption("Chaque société a passé l'**analyse guidée** (6 points) : les ❌ « Ne verse pas » sont écartées "
+                       "automatiquement et remplacées par les suivantes ; les ✅ « Verse » passent en premier.")
             clickable_table(table, sel["ticker"].tolist(), "sat_table",
                             column_config={"Score": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.0f")})
+            if watch_l or rej_l:
+                with st.expander(f"Sociétés non retenues ({len(watch_l)} à surveiller, {len(rej_l)} écartées) et pourquoi"):
+                    for r in rej_l:
+                        st.markdown(f"❌ **{r['ticker']}** ({r.get('name') or ''}) — {r['raison']}")
+                    for r in watch_l:
+                        st.markdown(f"⚠️ **{r['ticker']}** ({r.get('name') or ''}) — {r['raison']}")
             profiles_legend()
     except Exception as exc:  # noqa: BLE001
         st.caption(f"Sélection indisponible : {exc}")
@@ -387,9 +398,26 @@ def page_company():
     else:
         st.caption("Aucun profil détecté.")
 
-    tabs = st.tabs(["Scores", "Cours", "Finances", "Valorisation", "Concurrents", "Baisse & rebond",
+    tabs = st.tabs(["🧭 Analyse guidée", "Scores", "Cours", "Finances", "Valorisation", "Concurrents", "Baisse & rebond",
                     "Scénarios", "Stratégie (IA)", "Watchlist"])
     with tabs[0]:
+        from scanner.guide import analyze as guide
+        g = guide(det, comp | {"ticker": t})
+        box = {"✅": st.success, "⚠️": st.warning, "❌": st.error}[g["verdict"]]
+        box(f"### {g['verdict']} Verdict : {g['verdict_label']}\n\n{g['raison']}")
+        if g["activite"]:
+            st.markdown(f"**Ce que fait l'entreprise** : {g['activite']}")
+            st.caption(f"Secteur : {comp.get('sector') or 'n.d.'} · {comp.get('industry') or ''}")
+        st.markdown("#### Les 6 points de l'analyse")
+        for ch in g["checks"]:
+            with st.container(border=True):
+                st.markdown(f"**{ch['statut']} {ch['titre']}**")
+                st.markdown(ch["resultat"])
+                st.markdown(f"→ {ch['explication']}")
+                st.caption(f"💡 Pourquoi on regarde ça : {ch['lecon']}")
+        st.caption("Règle du verdict : ❌ si l'entreprise se dégrade ou si le risque est trop élevé, ou si deux points sont "
+                   "mauvais ; ⚠️ si un point est mauvais ou deux sont moyens ; ✅ sinon. Les autres onglets donnent le détail.")
+    with tabs[1]:
         subs = sc["subscores"]
         cats = [SCORE_LABELS[k] for k in subs if subs[k] is not None]
         vals = [subs[k] for k in subs if subs[k] is not None]
@@ -408,7 +436,7 @@ def page_company():
             val = sc.get("turnaround") if key == "turnaround" else subs.get(key)
             with st.expander(f"{label} : {val if val is not None else 'n.d.'}"):
                 st.dataframe(pd.DataFrame(dets), hide_index=True, use_container_width=True)
-    with tabs[1]:
+    with tabs[2]:
         dfp = store.load_prices(t)
         if dfp is not None:
             per = st.radio("Période", ["5 ans", "10 ans", "15 ans", "Max"], horizontal=True, index=1)
@@ -429,7 +457,7 @@ def page_company():
             splits = dfp[dfp["split"] > 0]["split"]
             if len(splits):
                 st.caption("Splits : " + ", ".join(f"{d.date()} ({'reverse ' if v < 1 else ''}{v:g}:1)" for d, v in splits.items()))
-    with tabs[2]:
+    with tabs[3]:
         ann = pd.DataFrame(det.get("annual") or [])
         if not ann.empty:
             ann["année"] = ann["period_end"].str[:4]
@@ -460,7 +488,7 @@ def page_company():
               "Trésorerie": fmt_cap(ft.get("cash")), "Dette": fmt_cap(ft.get("debt")),
               "Dette nette / EBITDA": fmt_x(ft.get("net_debt_ebitda")), "Évolution actions /an (3 ans)": fmt_pct(ft.get("shares_cagr_3y"), True)}
         st.dataframe(pd.DataFrame(kv.items(), columns=["Indicateur", "Valeur"]), hide_index=True)
-    with tabs[3]:
+    with tabs[4]:
         vh = pd.DataFrame(det.get("valuation_history") or [])
         if not vh.empty:
             metric = st.radio("Multiple", ["ps", "pe", "ev_ebitda", "ev_fcf"], horizontal=True,
@@ -482,7 +510,7 @@ def page_company():
         st.caption("Croissance implicite : croissance annuelle du CA sur 10 ans nécessaire pour qu'un acheteur au prix actuel obtienne "
                    f"{C['valuation_model']['discount_rate'] * 100:.0f} %/an, avec une marge FCF normalisée de "
                    f"{fmt_pct(ft.get('fcf_margin_normalized'))} et un multiple de sortie de {C['valuation_model']['terminal_fcf_multiple']}x le FCF.")
-    with tabs[4]:
+    with tabs[5]:
         peers = pd.DataFrame(det.get("peers") or [])
         st.caption(f"Groupe de comparaison : {ft.get('peer_group')} ({ft.get('peer_count')} sociétés)")
         if not peers.empty:
@@ -502,7 +530,7 @@ def page_company():
         if th.get("themes"):
             st.markdown("**Thèmes séculaires détectés** : " + ", ".join(
                 f"{k} (vent porteur {v['tailwind']:.2f}, mots-clés : {', '.join(v['keywords'][:4])})" for k, v in th["themes"].items()))
-    with tabs[5]:
+    with tabs[6]:
         diag = det.get("diagnosis", {})
         cat = diag.get("category")
         verdict = {
@@ -555,7 +583,7 @@ def page_company():
         c2.markdown("**Risques**")
         for r in det.get("risks") or ["Aucun risque majeur détecté par les indicateurs."]:
             c2.markdown(f"- {r}")
-    with tabs[6]:
+    with tabs[7]:
         scen = det.get("scenarios")
         if not scen:
             st.info("Scénarios indisponibles (CA ou capitalisation manquants).")
@@ -584,7 +612,7 @@ def page_company():
             st.markdown("**Ce qui pourrait empêcher le scénario optimiste**")
             for r_ in det.get("risks") or []:
                 st.markdown(f"- {r_}")
-    with tabs[7]:
+    with tabs[8]:
         from scanner import llm
         cached = llm.cached(store, t)
         if cached:
@@ -602,7 +630,7 @@ def page_company():
         if comp.get("summary"):
             with st.expander("Description de l'activité (Yahoo Finance)"):
                 st.write(comp["summary"])
-    with tabs[8]:
+    with tabs[9]:
         cur = store.query("SELECT * FROM watchlist WHERE ticker=?", (t,))
         cur = dict(cur[0]) if cur else {}
         with st.form("wl_form"):

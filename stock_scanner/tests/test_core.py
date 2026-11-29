@@ -308,3 +308,19 @@ def test_strategy_select_rules():
     picks = select(rows, {"min_market_cap": 1e10, "trend": "no_freefall", "max_per_sector": 2, "top_n": 5})
     assert picks[:2] == ["T0", "T1"] and "T2" not in picks       # max 2 par secteur
     assert "T6" not in picks and "T7" not in picks and "SMALL" not in picks  # déclin structurel, chute libre, trop petite
+
+
+def test_guide_verdicts():
+    from scanner.guide import analyze
+    good = {"features": {"ticker": "AAA", "dd_ath": 0.5, "revenue_cagr_3y": 0.2, "revenue_growth_1y": 0.2,
+                         "op_margin_change_3y": 0.05, "fcf": 1e9, "shares_cagr_3y": 0.0, "net_debt_ebitda": -1},
+            "score": {"global": 80, "risk_level": "Faible", "data_coverage": 0.9},
+            "diagnosis": {"category": "compression_valorisation", "revenue_change_since_ath": 0.3},
+            "reverse_engineering": [{"objectif": "x3", "horizon": 10, "jeu": "hypothèses centrales", "verdict": "Plausible",
+                                     "croissance_ca_requise": 0.1}],
+            "scenarios": {"scenarios": {"central": {"horizons": {"10": {"multiple": 3.0}}}}}}
+    assert analyze(good)["verdict"] == "✅"
+    bad = dict(good, diagnosis={"category": "degradation_fondamentale", "label": "Dégradation fondamentale"})
+    assert analyze(bad)["verdict"] == "❌"
+    asia = dict(good, features=dict(good["features"], ticker="000660.KS"), score={**good["score"], "global": 65})
+    assert analyze(asia)["verdict"] == "⚠️"

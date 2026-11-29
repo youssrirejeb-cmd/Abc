@@ -16,10 +16,8 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -348,6 +346,24 @@ def todays_selection(ctx, rules: dict, exclude_indices: bool = True, run_id: int
         c = conv.get(x["ticker"])
         if c and key and x.get(key) is not None:
             x[key] = x[key] + (int(c) - 3) * pts
-    picks = select(rows, rules, excl)
+    # Analyse guidée : on écarte les « Ne verse pas » et on prend la suivante
+    from .guide import analyze as guide
+    wide = dict(rules, top_n=max(rules["top_n"] * 4, 30))
+    cands = select(rows, wide, excl)
     by = {x["ticker"]: x for x in rows}
-    return pd.DataFrame([by[t] for t in picks])
+    comp = ctx.store.companies_df(active_only=False).set_index("ticker")
+    good, watch, rejected = [], [], []
+    for t in cands:
+        det = ctx.store.score_details(t, run_id) or {}
+        c = comp.loc[t].to_dict() | {"ticker": t} if t in comp.index else {"ticker": t}
+        g = guide(det, c)
+        row = dict(by[t], verdict=g["verdict"], verdict_label=g["verdict_label"], raison=g["raison"])
+        (good if g["verdict"] == "✅" else watch if g["verdict"] == "⚠️" else rejected).append(row)
+        if len(good) >= rules["top_n"]:
+            break
+    # d'abord les « Verse », complétées si besoin par des « À surveiller »
+    final = good[: rules["top_n"]] + watch[: max(0, rules["top_n"] - len(good))]
+    out = pd.DataFrame(final)
+    out.attrs["rejected"] = rejected
+    out.attrs["watch"] = [w for w in watch if w not in final]
+    return out
