@@ -33,8 +33,10 @@ ETF_COST = 0.0005            # ETF coté en £ : pas de change
 
 
 class Lab:
-    def __init__(self, ctx, ndx_path="data/ndx_history.json"):
+    def __init__(self, ctx, ndx_path="data/ndx_history.json", cache_dir="data/strategy_cache", excl_ndx=True):
         self.ctx = ctx
+        self.cache_dir = cache_dir
+        self.excl_default = excl_ndx
         self.today = date.today().isoformat()
         try:
             raw = json.load(open(resolve_path(ndx_path)))
@@ -49,7 +51,7 @@ class Lab:
         self.cache = {}
 
     def load(self, dates):
-        self.cache.update(precompute(sorted(set(dates))))
+        self.cache.update(precompute(sorted(set(dates)), cache_dir=self.cache_dir))
 
     # -------------------------------------------------------------- prix
     def growth(self, t, d0, d1=None, etf=False):
@@ -107,7 +109,8 @@ class Lab:
                 out[d] = {"reels": len(real), "reconstitues": len(prox), "communs": inter}
         return out
 
-    def pool(self, d, min_cap=1e10, excl_ndx=True, need_profile=True):
+    def pool(self, d, min_cap=1e10, excl_ndx=None, need_profile=True):
+        excl_ndx = self.excl_default if excl_ndx is None else excl_ndx
         excl = self.ndx_at(d) if excl_ndx else set()
         if excl is None:
             excl = set()
@@ -124,7 +127,7 @@ class Lab:
             out.append(r)
         return out
 
-    def pick(self, d, top=10, min_cap=1e10, excl_ndx=True, worst=False, banned=frozenset()):
+    def pick(self, d, top=10, min_cap=1e10, excl_ndx=None, worst=False, banned=frozenset()):
         p = [r for r in self.pool(d, min_cap, excl_ndx) if r["ticker"] not in banned]
         p.sort(key=lambda r: r["s_potential"], reverse=not worst)
         return [r["ticker"] for r in p[:top]]
@@ -157,11 +160,12 @@ class Lab:
         return {d: self.pick(d, **kw) for d in dates}
 
 
-def run_protocol(ctx, n_random=10000, seed=0, progress=print) -> dict:
-    lab = Lab(ctx)
+def run_protocol(ctx, n_random=10000, seed=0, progress=print, cache_dir="data/strategy_cache",
+                 excl_ndx=True) -> dict:
+    lab = Lab(ctx, cache_dir=cache_dir, excl_ndx=excl_ndx)
     apr = strategy_dates((4,))
     octo, mar, may = strategy_dates((10,)), strategy_dates((3,)), strategy_dates((5,))
-    lab.load(apr + octo + [d for d in mar + may if (resolve_path("data/strategy_cache") / f"{d}.json").exists()])
+    lab.load(apr + octo + [d for d in mar + may if (resolve_path(cache_dir) / f"{d}.json").exists()])
     R: dict = {"ndx_dates_disponibles": sorted(lab.ndx), "precision_reconstitution": lab.proxy_accuracy()}
     res = lambda r: {k: r[k] for k in ("valeur", "investi", "tri", "mediane_ligne")}  # noqa: E731
     base_picks = lab.strategy_picks(apr)
@@ -171,7 +175,7 @@ def run_protocol(ctx, n_random=10000, seed=0, progress=print) -> dict:
                                                             ("MSCI World", "^990100-USD-STRD"))}
     R["achats"] = {d: p for d, p in base_picks.items()}
     # T3 : sans exclusion du Nasdaq-100 (ancien test)
-    R["T3_sans_exclusion_ndx"] = res(lab.run(lab.strategy_picks(apr, excl_ndx=False)))
+    R["T3_variante_exclusion_inverse"] = res(lab.run(lab.strategy_picks(apr, excl_ndx=not excl_ndx)))
     progress("T3 ok")
     # T5 : tirages aléatoires dans le même univers de candidats
     rng = np.random.default_rng(seed)

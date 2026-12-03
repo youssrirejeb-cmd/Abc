@@ -2,8 +2,8 @@ import sys, json, pickle; sys.path.insert(0,'.')
 from scanner.pipeline import make_context
 from scanner import robustness as RB
 ctx=make_context()
-R=RB.run_protocol(ctx, n_random=int(sys.argv[1]) if len(sys.argv)>1 else 10000, progress=lambda m: print('  ..',m,flush=True))
-pickle.dump(R,open('data/protocol_results.pkl','wb'))
+R=RB.run_protocol(ctx, n_random=int(sys.argv[1]) if len(sys.argv)>1 else 10000, progress=lambda m: print('  ..',m,flush=True), cache_dir=sys.argv[2] if len(sys.argv)>2 else 'data/strategy_cache', excl_ndx=(sys.argv[3]!='0') if len(sys.argv)>3 else True)
+pickle.dump(R,open('data/protocol_results_'+('ndx' if len(sys.argv)>3 and sys.argv[3]=='0' else 'base')+'.pkl','wb'))
 p=lambda x: 'n.d.' if x is None else f"{x*100:.1f} %"
 k=lambda x: f"{x/1000:,.0f} k€"
 acc=R['precision_reconstitution']
@@ -11,7 +11,7 @@ print('\nPrécision reconstitution Nasdaq-100 (2019-2026):', {d:f"{v['communs']}
 S=R['strategie']; B=R['benchmarks']
 print(f"\nSTRATÉGIE (avril, hors Nasdaq-100 à la date, coûts déduits): {k(S['valeur'])} | TRI {p(S['tri'])} | médiane par ligne x{S['mediane_ligne']:.2f}")
 for n,b in B.items(): print(f"   {n}: {k(b['valeur'])} | TRI {p(b['tri'])}")
-t=R['T3_sans_exclusion_ndx']; print(f"T3 sans exclusion: {k(t['valeur'])} | {p(t['tri'])}")
+t=R['T3_variante_exclusion_inverse']; print(f"T3 variante exclusion inversée: {k(t['valeur'])} | {p(t['tri'])}")
 a=R['T5_aleatoire']; print(f"T5 aléatoire ({a['taille_univers_moy']:.0f} candidats/an): stratégie au centile {a['centile_strategie']:.1f} | moy {p(a['moyenne'])} p50 {p(a['p50'])} p95 {p(a['p95'])} p99 {p(a['p99'])} p99.9 {p(a['p99_9'])}")
 print(f"T6 seuil corrigé: centile requis {R['T6_seuil_corrige']['centile_requis']:.1f}")
 for n,v in R['T7_plateau'].items(): print(f"T7 {n}: {k(v['valeur'])} | {p(v['tri'])}")
