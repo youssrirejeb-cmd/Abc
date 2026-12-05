@@ -324,3 +324,20 @@ def test_guide_verdicts():
     assert analyze(bad)["verdict"] == "❌"
     asia = dict(good, features=dict(good["features"], ticker="000660.KS"), score={**good["score"], "global": 65})
     assert analyze(asia)["verdict"] == "⚠️"
+
+
+def test_cfd_position_size():
+    from scanner.trading import position_size
+    s = position_size(100, 5, 5000, 4900, 5200, fx_instr_to_compte=1.0, levier_max=20)
+    assert s.quantite == pytest.approx(0.05) and s.perte_si_stop == 5
+    assert s.gain_si_objectif == pytest.approx(10) and s.ratio == pytest.approx(2)
+    assert s.exposition == pytest.approx(250) and s.marge == pytest.approx(12.5)
+
+
+def test_elliott_rules():
+    from scanner.trading import elliott_impulse
+    mk = lambda xs, start: [{"type": t, "prix": x} for t, x in zip((start * 3)[:6], xs)]
+    ok = elliott_impulse(mk([100, 120, 110, 150, 135, 160], "BH"))
+    assert ok and ok["sens"] == "haussière"
+    assert elliott_impulse(mk([100, 120, 95, 150, 135, 160], "BH")) is None   # vague 2 sous le départ
+    assert elliott_impulse(mk([100, 120, 110, 150, 118, 160], "BH")) is None  # vague 4 chevauche la vague 1

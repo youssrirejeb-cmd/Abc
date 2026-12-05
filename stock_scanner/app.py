@@ -100,7 +100,7 @@ if "_goto" in st.session_state:
 with st.sidebar:
     st.title("📈 Scanner long terme")
     page = st.radio("Navigation", ["Tableau de bord", "Opportunités", "Fiche entreprise", "Watchlist", "Alertes",
-                                   "Backtest", "Gagnants historiques", "Paramètres"],
+                                   "Backtest", "Gagnants historiques", "Trading CFD", "Paramètres"],
                     key="page")
     run_id = None
     if not done.empty:
@@ -882,6 +882,233 @@ def page_settings():
             st.code("".join(open(logp, encoding="utf-8", errors="ignore").readlines()[-80:]))
 
 
+
+# ======================================================================= TRADING CFD
+@st.cache_data(ttl=900, show_spinner=False)
+def _candles(ticker, tf):
+    from scanner import trading as T
+    return T.load_candles(ticker, tf)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _fx(a, b):
+    from scanner import trading as T
+    return T.fx_rate(a, b)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _bt(ticker, tf, kind, stop_atr, rr, max_bars, spread, frais, since):
+    from scanner import trading as T
+    r = T.backtest_signal(_candles(ticker, tf), kind, stop_atr, rr, max_bars, spread, frais_annuels=frais, since=since)
+    return {k: v for k, v in r.items()}
+
+
+def page_trading():
+    from scanner import trading as T
+    st.header("Trading CFD : aide à la décision")
+    st.error("⚠️ La grande majorité des comptes particuliers perdent de l'argent avec les CFD. Ne mise que ce que tu "
+             "acceptes de perdre entièrement. Les signaux ci-dessous sont testés sur l'historique : un signal sans "
+             "avantage mesuré n'en a pas, même s'il paraît convaincant sur un graphique.")
+    c = st.columns(3)
+    inst = c[0].selectbox("Instrument", list(T.INSTRUMENTS), key="tr_inst")
+    tf = c[1].selectbox("Bougies", ["1d", "4h"], format_func=lambda x: {"1d": "1 jour", "4h": "4 heures"}[x], key="tr_tf")
+    compte = c[2].selectbox("Devise du compte", ["GBP", "EUR", "USD"], key="tr_cur")
+    meta = T.INSTRUMENTS[inst]
+    with st.spinner("Chargement des cours…"):
+        df = _candles(meta["ticker"], tf)
+    if df.empty:
+        st.warning("Cours indisponibles pour le moment.")
+        return
+    d = T.indicators(df)
+    piv = T.zigzag(d)
+    last = d.iloc[-1]
+    tabs = st.tabs(["📈 Graphique & signaux", "🧮 Calculateur de position", "🧪 Les signaux marchent-ils ?", "📒 Journal"])
+
+    # ------------------------------------------------------------- graphique
+    with tabs[0]:
+        n_show = st.slider("Bougies affichées", 60, 600, 200, step=20)
+        v = d.iloc[-n_show:]
+        from plotly.subplots import make_subplots
+        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.75, 0.25], vertical_spacing=0.03)
+        fig.add_trace(go.Candlestick(x=v.index, open=v.open, high=v.high, low=v.low, close=v.close, name="Cours"), 1, 1)
+        fig.add_trace(go.Scatter(x=v.index, y=v.sma50, name="Moyenne 50", line=dict(width=1)), 1, 1)
+        fig.add_trace(go.Scatter(x=v.index, y=v.sma200, name="Moyenne 200", line=dict(width=1)), 1, 1)
+        pv = [p for p in piv if p["date"] >= v.index[0]]
+        if pv:
+            fig.add_trace(go.Scatter(x=[p["date"] for p in pv], y=[p["prix"] for p in pv], mode="lines+markers",
+                                     name="Hauts / bas (zigzag)", line=dict(dash="dot", color="#888")), 1, 1)
+        imp = T.elliott_impulse(piv)
+        if imp and imp["pivots"][0]["date"] >= v.index[0]:
+            for k_, p in enumerate(imp["pivots"]):
+                fig.add_annotation(x=p["date"], y=p["prix"], text=str(k_) if k_ else "début", showarrow=True, row=1, col=1)
+        sr = T.support_resistance(piv, last.close)
+        for y in sr["supports"]:
+            fig.add_hline(y=y, line=dict(color="green", width=1, dash="dash"), row=1, col=1)
+        for y in sr["resistances"]:
+            fig.add_hline(y=y, line=dict(color="red", width=1, dash="dash"), row=1, col=1)
+        fig.add_trace(go.Scatter(x=v.index, y=v.rsi, name="RSI", line=dict(width=1)), 2, 1)
+        fig.add_hline(y=70, line=dict(dash="dot", color="red"), row=2, col=1)
+        fig.add_hline(y=30, line=dict(dash="dot", color="green"), row=2, col=1)
+        fig.update_layout(height=650, xaxis_rangeslider_visible=False, margin=dict(t=20))
+        st.plotly_chart(fig, use_container_width=True)
+        cc = st.columns(4)
+        cc[0].metric("Dernier cours", f"{last.close:,.2f}")
+        cc[1].metric("Tendance", "Haussière" if last.close > last.sma200 else "Baissière",
+                     help="Cours au-dessus ou en dessous de la moyenne des 200 dernières bougies")
+        cc[2].metric("RSI", f"{last.rsi:.0f}", help="Au-dessus de 70 : beaucoup monté récemment ; sous 30 : beaucoup baissé")
+        cc[3].metric("ATR (amplitude moyenne)", f"{last.atr:,.2f}", help="Mouvement moyen d'une bougie : sert à placer le stop")
+        st.markdown(f"**Supports** (planchers, en vert) : {', '.join(f'{x:,.1f}' for x in sr['supports']) or '—'} · "
+                    f"**Résistances** (plafonds, en rouge) : {', '.join(f'{x:,.1f}' for x in sr['resistances']) or '—'}")
+        st.subheader("Signaux du moment")
+        i = len(d) - 1
+        rng = np.random.default_rng(0)
+        any_sig = False
+        for kind in ("elliott", "tendance", "rsi"):
+            sgn = T.signal_at(d, i, kind, piv, rng)
+            if kind == "elliott" and imp:
+                st.info(f"Vagues d'Elliott : une impulsion **{imp['sens']}** en 5 vagues est visible "
+                        f"(numérotée 1 à 5 sur le graphique). Lecture classique : {imp['attendu']} attendue.")
+                sgn = -1 if imp["sens"] == "haussière" else 1
+            if sgn:
+                any_sig = True
+                plan = T.suggest_plan(d, sgn)
+                st.markdown(f"- **{kind}** → {plan['sens']} · entrée ≈ {plan['entree']:,.2f} · stop {plan['stop']:,.2f} · "
+                            f"objectif {plan['objectif']:,.2f}")
+                if st.button(f"Envoyer ce plan au calculateur ({kind})", key=f"plan_{kind}"):
+                    st.session_state.update(tr_entry=float(plan["entree"]), tr_stop=float(plan["stop"]),
+                                            tr_target=float(plan["objectif"]))
+                    st.success("Plan envoyé : ouvre l'onglet « Calculateur de position ».")
+        if not any_sig:
+            st.caption("Aucun signal à la dernière bougie. Pas de signal = pas de pari : c'est une décision aussi.")
+        st.caption("Avant de suivre un signal, regarde son résultat historique dans l'onglet « Les signaux marchent-ils ? ».")
+
+    # ------------------------------------------------------------- calculateur
+    with tabs[1]:
+        fx = _fx(meta["devise"], compte)
+        c = st.columns(3)
+        capital = c[0].number_input(f"Capital du compte ({compte})", 10.0, 1e7, 100.0, step=10.0)
+        risque = c[1].number_input(f"Perte maximale si le stop est touché ({compte})", 0.5, 1e6, 5.0, step=0.5)
+        levier_max = c[2].number_input("Levier maximum autorisé (indices UK : 20)", 1.0, 100.0, 20.0)
+        c = st.columns(3)
+        entree = c[0].number_input("Prix d'entrée", value=float(st.session_state.get("tr_entry", round(last.close, 2))), format="%.4f")
+        stop = c[1].number_input("Stop (prix où tu admets avoir tort)",
+                                 value=float(st.session_state.get("tr_stop", round(last.close - 1.5 * last.atr, 2))), format="%.4f")
+        objectif = c[2].number_input("Objectif (prix où tu encaisses)",
+                                     value=float(st.session_state.get("tr_target", round(last.close + 3 * last.atr, 2))), format="%.4f")
+        frais = st.slider("Frais de nuit annuels du CFD (%)", 0.0, 12.0, 6.5, 0.5,
+                          help="Ordre de grandeur pour un CFD sur indice : taux d'intérêt + marge du courtier. Vérifie dans Trading 212.") / 100
+        sens = "Acheter" if stop < entree else "Vendre"
+        try:
+            sz = T.position_size(capital, risque, entree, stop, objectif, fx, levier_max, frais, meta["spread"])
+        except ValueError as exc:
+            st.error(str(exc))
+            return
+        bad_target = (sens == "Acheter" and objectif <= entree) or (sens == "Vendre" and objectif >= entree)
+        st.markdown(f"### Ordre : **{sens}** {sz.quantite:,.3f} unités de {inst}")
+        m = st.columns(4)
+        m[0].metric("Valeur de la position", f"{sz.exposition:,.0f} {compte}")
+        m[1].metric("Marge bloquée", f"{sz.marge:,.0f} {compte}")
+        m[2].metric("Levier effectif", f"{sz.levier_effectif:.1f}x")
+        m[3].metric("Distance au stop", f"{sz.distance_stop_pct * 100:.2f} %")
+        m = st.columns(4)
+        m[0].metric("Si le stop est touché", f"−{sz.perte_si_stop:,.2f} {compte}")
+        m[1].metric("Si l'objectif est atteint", f"+{sz.gain_si_objectif:,.2f} {compte}")
+        m[2].metric("Gain / risque", f"{sz.ratio:.1f}", help="Vise au moins 2 : gagner 2 fois ce que tu risques")
+        m[3].metric("Frais par nuit", f"{sz.frais_nuit:,.2f} {compte}")
+        st.caption(f"Coût de l'écart achat-vente ≈ {sz.cout_ecart:,.2f} {compte} · Taux de change utilisé : 1 {meta['devise']} = {fx:.4f} {compte}")
+        if bad_target:
+            st.error("L'objectif est du mauvais côté de l'entrée.")
+        if sz.ratio < 2 and not bad_target:
+            st.warning("Le gain visé est inférieur à 2 fois le risque : il faut alors gagner plus d'un pari sur trois pour être rentable.")
+        if sz.marge > capital:
+            st.error("La marge demandée dépasse ton capital : stop trop proche ou position trop grosse. Éloigne le stop ou réduis le risque.")
+        if risque > capital * 0.05:
+            st.warning(f"Tu risques {risque / capital * 100:.0f} % du compte sur ce pari. Une règle prudente est 1 à 5 % maximum.")
+        st.info(f"Avec {risque:.2f} {compte} de risque par pari, il faut **{int(capital // risque)} pertes d'affilée** pour vider le compte. "
+                f"Dans les tests historiques, des séries de 6 à 13 pertes d'affilée sont arrivées.")
+        st.markdown("**Dans Trading 212** : saisis la quantité ci-dessus, puis renseigne **Stop loss** = "
+                    f"{stop:,.2f} et **Take profit** = {objectif:,.2f}. La position se fermera toute seule.")
+        with st.expander("Noter ce pari dans le journal"):
+            setup = st.selectbox("Raison du pari", ["elliott", "tendance", "rsi", "support/résistance", "autre"])
+            notes = st.text_input("Notes")
+            if st.button("Enregistrer dans le journal"):
+                T.journal_add(store, ouvert_le=str(pd.Timestamp.today().date()), instrument=inst, sens=sens, setup=setup,
+                              entree=entree, stop=stop, objectif=objectif, quantite=sz.quantite, risque=risque,
+                              devise=compte, notes=notes)
+                st.success("Pari enregistré.")
+
+    # ------------------------------------------------------------- backtest
+    with tabs[2]:
+        st.markdown("Chaque signal est rejoué sur l'historique avec les mêmes règles : entrée à la bougie suivante, "
+                    "stop à 1,5 ATR, objectif à 2 fois le risque, sortie forcée après 30 bougies. Écart achat-vente "
+                    "et **frais de nuit déduits**. Résultat en **R** : +2 R = objectif atteint, −1 R = stop touché.")
+        c = st.columns(4)
+        stop_atr = c[0].number_input("Stop (× ATR)", 0.5, 5.0, 1.5, 0.25)
+        rr = c[1].number_input("Objectif (× risque)", 0.5, 5.0, 2.0, 0.5)
+        max_bars = c[2].number_input("Durée max (bougies)", 5, 200, 30, 5)
+        since = c[3].text_input("Depuis (AAAA-MM-JJ)", "2000-01-01" if tf == "1d" else "")
+        frais_bt = st.slider("Frais de nuit annuels (%)", 0.0, 12.0, 6.5, 0.5, key="bt_frais") / 100
+        rows, curves = [], {}
+        with st.spinner("Test en cours…"):
+            for kind, desc in T.SIGNALS.items():
+                r = _bt(meta["ticker"], tf, kind, stop_atr, rr, int(max_bars), meta["spread"], frais_bt, since or None)
+                if r["n"]:
+                    rows.append({"Signal": kind, "Description": desc, "Paris": r["n"], "Réussite": f"{r['taux_reussite'] * 100:.0f} %",
+                                 "Gain moyen par pari": f"{r['esperance_R']:+.2f} R", "Fiabilité (t)": f"{r['t_stat']:.1f}",
+                                 "Pire série de pertes": r["pire_serie_pertes"], "Total": f"{r['total_R']:+.0f} R"})
+                    curves[kind] = r["trades"].set_index("date")["R"].cumsum()
+        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        if curves:
+            st.plotly_chart(px.line(pd.DataFrame(curves).ffill(), title="Gains cumulés en R (1 R = ta perte maximale par pari)"),
+                            use_container_width=True)
+        st.markdown("**Comment lire** :")
+        st.markdown("- **Gain moyen par pari** : au-dessus de 0, le signal a gagné de l'argent en moyenne. "
+                    "Avec 5 £ par pari, +0,20 R = +1 £ par pari en moyenne.\n"
+                    "- **Fiabilité (t)** : sous 2, le résultat peut être dû au hasard. Au-dessus de 3, c'est sérieux.\n"
+                    "- Compare toujours à la ligne **hasard** : un signal qui ne fait pas mieux que le hasard n'apporte rien.")
+
+    # ------------------------------------------------------------- journal
+    with tabs[3]:
+        jd = T.journal_df(store)
+        if jd.empty:
+            st.info("Aucun pari noté. Enregistre-les depuis le calculateur.")
+            return
+        open_ = jd[jd["sortie"].isna()]
+        if not open_.empty:
+            st.subheader("Paris en cours")
+            st.dataframe(open_[["id", "ouvert_le", "instrument", "sens", "setup", "entree", "stop", "objectif", "quantite", "risque"]],
+                         hide_index=True, use_container_width=True)
+            c = st.columns(3)
+            tid = c[0].selectbox("Pari à clôturer", open_["id"].tolist())
+            sortie = c[1].number_input("Prix de sortie", value=0.0, format="%.4f")
+            if c[2].button("Clôturer") and sortie > 0:
+                row = open_.set_index("id").loc[tid]
+                inst_meta = T.INSTRUMENTS.get(row["instrument"], {"devise": row["devise"]})
+                T.journal_close(store, int(tid), sortie, str(pd.Timestamp.today().date()), _fx(inst_meta["devise"], row["devise"]))
+                st.rerun()
+        closed = jd[jd["sortie"].notna()].sort_values("id")
+        if not closed.empty:
+            s = T.summarize(closed, "R")
+            st.subheader("Tes résultats")
+            c = st.columns(5)
+            c[0].metric("Paris clôturés", s["n"])
+            c[1].metric("Réussite", f"{s['taux_reussite'] * 100:.0f} %")
+            c[2].metric("Gain moyen", f"{s['esperance_R']:+.2f} R")
+            c[3].metric("Résultat total", f"{closed['resultat'].sum():+,.2f} {closed['devise'].iloc[-1]}")
+            c[4].metric("Pire série de pertes", s["pire_serie_pertes"])
+            if s["n"] < 20:
+                st.info(f"Encore {20 - s['n']} paris avant de pouvoir juger ta méthode : en dessous de 20, tout peut être de la chance.")
+            elif s["t_stat"] > 2:
+                st.success(f"Après {s['n']} paris, tes gains semblent réels (fiabilité t = {s['t_stat']:.1f}). Continue à noter pour confirmer.")
+            else:
+                st.warning(f"Après {s['n']} paris, rien ne montre encore un avantage (fiabilité t = {s['t_stat']:.1f}). "
+                           "Le résultat peut être de la chance, dans un sens comme dans l'autre.")
+            st.plotly_chart(px.line(closed.assign(cumul=closed["resultat"].cumsum()), x="ferme_le", y="cumul",
+                                    title="Résultat cumulé", markers=True), use_container_width=True)
+            st.dataframe(s["trades"].groupby("setup")["R"].agg(["count", "mean"]).rename(columns={"count": "paris", "mean": "R moyen"}),
+                         use_container_width=True)
+        st.dataframe(jd, hide_index=True, use_container_width=True)
+
 {"Tableau de bord": page_dashboard, "Opportunités": page_opportunities, "Fiche entreprise": page_company,
  "Watchlist": page_watchlist, "Alertes": page_alerts, "Backtest": page_backtest,
- "Gagnants historiques": page_history, "Paramètres": page_settings}[page]()
+ "Gagnants historiques": page_history, "Trading CFD": page_trading, "Paramètres": page_settings}[page]()
